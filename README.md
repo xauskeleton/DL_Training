@@ -36,6 +36,7 @@ DL_Training/
 ├── main.py                           # Chạy huấn luyện + đánh giá 1 cấu hình bất kỳ (YAML + CLI override)
 ├── run_experiments.py                # Chạy lại toàn bộ thí nghiệm P2 bằng 1 lệnh duy nhất
 ├── inference.py                      # Suy luận trên 1 ảnh hoặc thư mục (~20 ảnh ngoài CIFAR-10), trả về Top-3 + độ trễ
+├── p2_cnn.ipynb                      # Notebook chạy toàn bộ P2 trên Kaggle / Google Colab
 └── README.md                         # Hướng dẫn tái lập, báo cáo và trả lời câu hỏi kiểm tra
 ```
 
