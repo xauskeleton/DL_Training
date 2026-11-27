@@ -1,0 +1,39 @@
+# Thí nghiệm mục 2 (P2): MLP từ P1 (3072 -> 256 -> 128 -> 10, ~821K tham số) trên tập con CIFAR-10
+project_name: "p2_mlp"
+
+data:
+  data_dir: "./data/raw"
+  samples_per_class: 1000
+  subset_seed: 42
+  val_ratio: 0.1
+  batch_size: 128
+  num_classes: 10
+  use_augmentation: true
+  num_workers: 2
+
+model:
+  name: "mlp"
+  in_features: 3072
+  hidden_1: 256
+  hidden_2: 128
+  init_mode: "default"
+
+train:
+  seeds: [42, 43, 44]
+  epochs: 50                 # Hyperparams gợi ý P2: Adam lr 1e-3, tối đa 50 epoch
+  patience: 10
+  use_amp: false
+
+  optimizer:
+    name: "adam"
+    lr: 0.001
+    weight_decay: 0.0
+
+  scheduler:
+    name: "none"
+
+output:
+  checkpoint_dir: "./outputs/checkpoints"
+  log_dir: "./outputs/logs"
+  figure_dir: "./outputs/figures"
+  result_dir: "./outputs/results"

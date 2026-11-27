@@ -1,0 +1,41 @@
+# Ablation 4.5 (P2): Đổi DUY NHẤT Data Augmentation từ Có sang Không (use_augmentation: false)
+project_name: "p2_ablation_no_aug"
+
+data:
+  data_dir: "./data/raw"
+  samples_per_class: 1000
+  subset_seed: 42
+  val_ratio: 0.1
+  batch_size: 128
+  num_classes: 10
+  use_augmentation: false    # Thay đổi duy nhất: tắt RandomCrop + RandomHorizontalFlip
+  num_workers: 2
+
+model:
+  name: "resnet18"
+  use_bn: true
+  use_residual: true
+
+train:
+  seeds: [42, 43, 44]
+  epochs: 100
+  patience: 10
+  use_amp: false
+
+  optimizer:
+    name: "sgd"
+    lr: 0.1
+    momentum: 0.9
+    weight_decay: 0.0005
+    nesterov: false
+
+  scheduler:
+    name: "warmup_cosine"
+    warmup_epochs: 5
+    min_lr: 0.00001
+
+output:
+  checkpoint_dir: "./outputs/checkpoints"
+  log_dir: "./outputs/logs"
+  figure_dir: "./outputs/figures"
+  result_dir: "./outputs/results"

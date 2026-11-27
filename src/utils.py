@@ -1,7 +1,8 @@
+import json
 import os
 import random
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
 import torch
@@ -12,7 +13,7 @@ import yaml
 def set_seed(seed: int = 42) -> None:
     """
     Cố định toàn bộ nguồn ngẫu nhiên (Python, NumPy, PyTorch CPU/GPU)
-    để kết quả chia tập dữ liệu và khởi tạo trọng số có thể tái lập 100%.
+    để kết quả khởi tạo trọng số và thứ tự huấn luyện có thể tái lập.
     """
     random.seed(seed)
     np.random.seed(seed)
@@ -33,6 +34,15 @@ def load_config(config_path: str) -> Dict[str, Any]:
         return yaml.safe_load(f)
 
 
+def save_json(data: Dict[str, Any], save_path: str) -> None:
+    """Lưu dictionary kết quả thí nghiệm ra file JSON có định dạng UTF-8."""
+    dir_name = os.path.dirname(save_path)
+    if dir_name:
+        Path(dir_name).mkdir(parents=True, exist_ok=True)
+    with open(save_path, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False, indent=2)
+
+
 def count_parameters(model: nn.Module) -> int:
     """Đếm tổng số tham số được học (requires_grad=True) của mô hình."""
     return sum(p.numel() for p in model.parameters() if p.requires_grad)
@@ -40,20 +50,24 @@ def count_parameters(model: nn.Module) -> int:
 
 def save_checkpoint(
     model: nn.Module,
-    optimizer: torch.optim.Optimizer,
+    optimizer: Optional[torch.optim.Optimizer],
     epoch: int,
     best_metric: float,
     save_path: str,
     scheduler: Optional[torch.optim.lr_scheduler.LRScheduler] = None,
+    config: Optional[Dict[str, Any]] = None,
 ) -> None:
-    """Lưu trạng thái mô hình, optimizer và scheduler ra file .pt."""
-    Path(os.path.dirname(save_path)).mkdir(parents=True, exist_ok=True)
+    """Lưu trạng thái mô hình, optimizer, scheduler và config ra file .pt."""
+    dir_name = os.path.dirname(save_path)
+    if dir_name:
+        Path(dir_name).mkdir(parents=True, exist_ok=True)
     state = {
         "epoch": epoch,
         "model_state_dict": model.state_dict(),
         "optimizer_state_dict": optimizer.state_dict() if optimizer is not None else None,
         "scheduler_state_dict": scheduler.state_dict() if scheduler is not None else None,
         "best_metric": best_metric,
+        "config": config,
     }
     torch.save(state, save_path)
 
@@ -84,21 +98,24 @@ class EarlyStopping:
 
     def __init__(
         self,
-        patience: int = 5,
+        patience: int = 10,
         mode: str = "max",
         min_delta: float = 0.0,
         save_path: str = "outputs/checkpoints/best_model.pt",
+        config: Optional[Dict[str, Any]] = None,
     ):
         assert mode in ("max", "min"), "mode chỉ nhận 'max' (accuracy/mAP) hoặc 'min' (loss)"
         self.patience = patience
         self.mode = mode
         self.min_delta = min_delta
         self.save_path = save_path
+        self.config = config
 
         self.best_score = -float("inf") if mode == "max" else float("inf")
         self.best_epoch = 0
         self.counter = 0
         self.early_stop = False
+        self.saved = False
 
     def step(
         self,
@@ -118,6 +135,7 @@ class EarlyStopping:
             self.best_score = current_score
             self.best_epoch = epoch
             self.counter = 0
+            self.saved = True
             save_checkpoint(
                 model=model,
                 optimizer=optimizer,
@@ -125,6 +143,7 @@ class EarlyStopping:
                 best_metric=current_score,
                 save_path=self.save_path,
                 scheduler=scheduler,
+                config=self.config,
             )
         else:
             self.counter += 1
@@ -141,12 +160,12 @@ def build_scheduler(
 ) -> Optional[torch.optim.lr_scheduler.LRScheduler]:
     """
     Khởi tạo bộ điều chỉnh tốc độ học (Learning Rate Scheduler) dựa trên cấu hình:
-    - 'none': Giữ LR cố định trong suốt quá trình huấn luyện.
-    - 'step': Giảm LR sau mỗi `step_size` epoch theo tỷ lệ `gamma`.
-    - 'multistep': Giảm LR tại các mốc epoch cụ thể `milestones` (hữu ích cho P3 Faster R-CNN).
-    - 'cosine': Cosine Annealing giảm mượt mà về `min_lr`.
-    - 'warmup_cosine': Tăng tuyến tính trong vài epoch đầu rồi giảm theo Cosine (chuẩn hiện đại).
-    - 'plateau': Giảm LR khi chỉ số Validation chững lại (ReduceLROnPlateau).
+    - 'none' / 'fixed': Giữ LR cố định trong suốt quá trình huấn luyện.
+    - 'step'          : Giảm LR sau mỗi `step_size` epoch theo tỷ lệ `gamma`.
+    - 'multistep'     : Giảm LR tại các mốc epoch cụ thể `milestones`.
+    - 'cosine'        : Cosine Annealing giảm mượt mà về `min_lr`.
+    - 'warmup_cosine' : Tăng tuyến tính trong `warmup_epochs` đầu rồi giảm theo Cosine.
+    - 'plateau'       : Giảm LR khi chỉ số Validation chững lại (ReduceLROnPlateau).
     """
     sched_cfg = config.get("train", {}).get("scheduler", {})
     name = sched_cfg.get("name", "none")
@@ -158,23 +177,27 @@ def build_scheduler(
         return None
 
     if name == "step":
-        step_size = sched_cfg.get("step_size", 10)
-        gamma = sched_cfg.get("gamma", 0.1)
+        step_size = int(sched_cfg.get("step_size", 10))
+        gamma = float(sched_cfg.get("gamma", 0.1))
         return torch.optim.lr_scheduler.StepLR(optimizer, step_size=step_size, gamma=gamma)
 
     if name == "multistep":
         milestones = sched_cfg.get("milestones", [int(epochs * 0.67)])
-        gamma = sched_cfg.get("gamma", 0.1)
+        gamma = float(sched_cfg.get("gamma", 0.1))
         return torch.optim.lr_scheduler.MultiStepLR(optimizer, milestones=milestones, gamma=gamma)
 
     if name == "cosine":
         min_lr = float(sched_cfg.get("min_lr", 1e-5))
-        return torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=epochs, eta_min=min_lr)
+        return torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=max(1, epochs), eta_min=min_lr)
 
     if name in ("warmup_cosine", "cosine_warmup"):
-        warmup_epochs = sched_cfg.get("warmup_epochs", 5)
+        warmup_epochs = int(sched_cfg.get("warmup_epochs", 5))
         min_lr = float(sched_cfg.get("min_lr", 1e-5))
-        warmup_epochs = min(warmup_epochs, max(1, epochs - 1))
+        if epochs <= 1 or warmup_epochs <= 0:
+            return torch.optim.lr_scheduler.CosineAnnealingLR(
+                optimizer, T_max=max(1, epochs), eta_min=min_lr
+            )
+        warmup_epochs = min(warmup_epochs, epochs - 1)
         warmup_sched = torch.optim.lr_scheduler.LinearLR(
             optimizer, start_factor=0.01, end_factor=1.0, total_iters=warmup_epochs
         )
@@ -188,9 +211,9 @@ def build_scheduler(
         )
 
     if name == "plateau":
-        mode = sched_cfg.get("mode", "max")
-        factor = sched_cfg.get("factor", 0.1)
-        patience = sched_cfg.get("patience", 3)
+        mode = str(sched_cfg.get("mode", "max"))
+        factor = float(sched_cfg.get("factor", 0.1))
+        patience = int(sched_cfg.get("patience", 3))
         return torch.optim.lr_scheduler.ReduceLROnPlateau(
             optimizer, mode=mode, factor=factor, patience=patience
         )
@@ -206,10 +229,10 @@ def build_optimizer(
 ) -> torch.optim.Optimizer:
     """
     Khởi tạo bộ tối ưu hóa (Optimizer) từ cấu hình:
-    - 'sgd': Stochastic Gradient Descent (hỗ trợ momentum, nesterov, weight_decay).
-    - 'adam': Adaptive Moment Estimation (hỗ trợ lr, betas, eps, weight_decay).
-    - 'adamw': Adam with Decoupled Weight Decay (chuẩn hiện đại cho CNN/ViT/LLM).
-    - 'rmsprop': Root Mean Square Propagation (hỗ trợ lr, alpha, momentum, weight_decay).
+    - 'sgd'    : Stochastic Gradient Descent (hỗ trợ momentum, nesterov, weight_decay).
+    - 'adam'   : Adaptive Moment Estimation.
+    - 'adamw'  : Adam with Decoupled Weight Decay (chuẩn hiện đại cho CNN/ViT/LLM).
+    - 'rmsprop': Root Mean Square Propagation.
     """
     train_cfg = config.get("train", {})
     opt_cfg = train_cfg.get("optimizer", {})
@@ -218,7 +241,7 @@ def build_optimizer(
         name = opt_cfg.lower()
         opt_cfg = {}
     else:
-        name = opt_cfg.get("name", "sgd").lower()
+        name = str(opt_cfg.get("name", "sgd")).lower()
 
     lr = float(opt_cfg.get("lr", train_cfg.get("lr", 0.1)))
     weight_decay = float(opt_cfg.get("weight_decay", train_cfg.get("weight_decay", 0.0)))
@@ -273,8 +296,13 @@ def build_optimizer(
     )
 
 
-def summarize_seeds(values: List[float]) -> str:
-    """Tính trung bình và độ lệch chuẩn (mean ± std) qua nhiều seed."""
-    arr = np.array(values, dtype=np.float64)
-    return f"{arr.mean():.4f} ± {arr.std(ddof=0):.4f}"
+def get_mean_std(values: List[float]) -> Tuple[float, float]:
+    """Trả về cặp (mean, std) cho danh sách giá trị qua nhiều seed."""
+    arr = np.asarray(values, dtype=np.float64)
+    return float(arr.mean()), float(arr.std(ddof=0))
 
+
+def summarize_seeds(values: List[float], decimals: int = 2) -> str:
+    """Định dạng chuỗi trung bình ± độ lệch chuẩn (mean ± std) qua nhiều seed."""
+    mean_val, std_val = get_mean_std(values)
+    return f"{mean_val:.{decimals}f} ± {std_val:.{decimals}f}"

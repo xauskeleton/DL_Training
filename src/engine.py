@@ -1,8 +1,12 @@
+import math
+import os
 import time
-from typing import Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
+import numpy as np
 import torch
 import torch.nn as nn
+import torch.nn.functional as F
 from torch.utils.data import DataLoader
 from torch.utils.tensorboard import SummaryWriter
 
@@ -17,45 +21,63 @@ def train_one_epoch(
     device: torch.device,
     use_amp: bool = False,
     scaler: Optional[torch.amp.GradScaler] = None,
+    grad_clip: Optional[float] = None,
 ) -> Tuple[float, float]:
     """
-    Chạy 1 epoch huấn luyện chuẩn.
-    - Bật model.train() để BatchNorm/Dropout hoạt động ở chế độ huấn luyện.
-    - Xoá gradient cũ (optimizer.zero_grad()) trước mỗi batch.
-    - Hỗ trợ FP32 mặc định (use_amp=False) và Mixed Precision khi làm bài so sánh ở P2.
+    Chạy 1 epoch huấn luyện chuẩn:
+    - Bật `model.train()` để BatchNorm cập nhật thống kê batch (mean/var) và Dropout hoạt động.
+    - Xóa gradient cũ (`optimizer.zero_grad(set_to_none=True)`) trước mỗi bước.
+    - Mặc định chạy FP32 (`use_amp=False`). Khi `use_amp=True` trên CUDA, dùng `torch.autocast`
+      kết hợp `GradScaler` để tránh underflow gradient của float16 (phục vụ mục 3 của P2).
+    - Kiểm tra NaN/Inf để dừng an toàn khi thử nghiệm không ổn định (ví dụ bỏ BatchNorm ở LR lớn).
     """
     model.train()
     total_loss = 0.0
     correct = 0
     total = 0
 
+    amp_enabled = bool(use_amp and scaler is not None and device.type == "cuda")
+
     for inputs, targets in loader:
-        inputs = inputs.to(device)
-        targets = targets.to(device)
+        inputs = inputs.to(device, non_blocking=True)
+        targets = targets.to(device, non_blocking=True)
 
-        optimizer.zero_grad()
+        optimizer.zero_grad(set_to_none=True)
 
-        if use_amp and scaler is not None and device.type == "cuda":
+        if amp_enabled:
             with torch.autocast(device_type="cuda", dtype=torch.float16):
                 logits = model(inputs)
                 loss = criterion(logits, targets)
+            loss_val = loss.item()
+            if not math.isfinite(loss_val):
+                return float("nan"), 0.0
+
             scaler.scale(loss).backward()
+            if grad_clip is not None:
+                scaler.unscale_(optimizer)
+                torch.nn.utils.clip_grad_norm_(model.parameters(), grad_clip)
             scaler.step(optimizer)
             scaler.update()
         else:
             logits = model(inputs)
             loss = criterion(logits, targets)
+            loss_val = loss.item()
+            if not math.isfinite(loss_val):
+                return float("nan"), 0.0
+
             loss.backward()
+            if grad_clip is not None:
+                torch.nn.utils.clip_grad_norm_(model.parameters(), grad_clip)
             optimizer.step()
 
         batch_size = inputs.size(0)
-        total_loss += loss.item() * batch_size
+        total_loss += loss_val * batch_size
         preds = logits.argmax(dim=1)
         correct += (preds == targets).sum().item()
         total += batch_size
 
-    avg_loss = total_loss / total
-    accuracy = (correct / total) * 100.0
+    avg_loss = total_loss / max(1, total)
+    accuracy = (correct / max(1, total)) * 100.0
     return avg_loss, accuracy
 
 
@@ -65,11 +87,12 @@ def evaluate(
     loader: DataLoader,
     criterion: nn.Module,
     device: torch.device,
+    use_amp: bool = False,
 ) -> Tuple[float, float, List[int], List[int]]:
     """
-    Đánh giá mô hình trên tập Validation hoặc Test.
-    - Bật model.eval() để cố định BatchNorm/Dropout.
-    - Dùng @torch.no_grad() để tắt theo dõi đạo hàm, tiết kiệm VRAM và tăng tốc.
+    Đánh giá mô hình trên tập Validation hoặc Test:
+    - Bật `model.eval()` để BatchNorm dùng running_mean/running_var cố định và tắt Dropout.
+    - Dùng `@torch.no_grad()` để tắt đồ thị tính toán, tiết kiệm VRAM và tăng tốc.
     """
     model.eval()
     total_loss = 0.0
@@ -78,12 +101,19 @@ def evaluate(
     all_preds: List[int] = []
     all_targets: List[int] = []
 
-    for inputs, targets in loader:
-        inputs = inputs.to(device)
-        targets = targets.to(device)
+    amp_enabled = bool(use_amp and device.type == "cuda")
 
-        logits = model(inputs)
-        loss = criterion(logits, targets)
+    for inputs, targets in loader:
+        inputs = inputs.to(device, non_blocking=True)
+        targets = targets.to(device, non_blocking=True)
+
+        if amp_enabled:
+            with torch.autocast(device_type="cuda", dtype=torch.float16):
+                logits = model(inputs)
+                loss = criterion(logits, targets)
+        else:
+            logits = model(inputs)
+            loss = criterion(logits, targets)
 
         batch_size = inputs.size(0)
         total_loss += loss.item() * batch_size
@@ -94,9 +124,69 @@ def evaluate(
         all_preds.extend(preds.cpu().tolist())
         all_targets.extend(targets.cpu().tolist())
 
-    avg_loss = total_loss / total
-    accuracy = (correct / total) * 100.0
+    avg_loss = total_loss / max(1, total)
+    accuracy = (correct / max(1, total)) * 100.0
     return avg_loss, accuracy, all_preds, all_targets
+
+
+def compute_per_class_accuracy(
+    y_true: Sequence[int],
+    y_pred: Sequence[int],
+    class_names: Sequence[str],
+) -> Dict[str, float]:
+    """Tính Top-1 Accuracy (%) riêng cho từng lớp (yêu cầu chỉ số đánh giá của P2)."""
+    y_true_arr = np.asarray(y_true)
+    y_pred_arr = np.asarray(y_pred)
+    per_class: Dict[str, float] = {}
+
+    for idx, cls_name in enumerate(class_names):
+        mask = y_true_arr == idx
+        total = int(np.sum(mask))
+        if total == 0:
+            per_class[cls_name] = 0.0
+        else:
+            correct = int(np.sum(y_pred_arr[mask] == idx))
+            per_class[cls_name] = (correct / total) * 100.0
+
+    return per_class
+
+
+@torch.no_grad()
+def collect_misclassified_samples(
+    model: nn.Module,
+    loader: DataLoader,
+    device: torch.device,
+    max_samples: int = 16,
+) -> List[Dict[str, Any]]:
+    """Thu thập tối đa `max_samples` mẫu dự đoán sai trên tập Test kèm độ tin cậy để phân tích lỗi."""
+    model.eval()
+    mistakes: List[Dict[str, Any]] = []
+
+    for inputs, targets in loader:
+        inputs_dev = inputs.to(device, non_blocking=True)
+        logits = model(inputs_dev)
+        probs = F.softmax(logits, dim=1).cpu()
+        preds = probs.argmax(dim=1)
+
+        wrong_mask = preds != targets
+        wrong_indices = torch.where(wrong_mask)[0]
+
+        for idx in wrong_indices.tolist():
+            pred_label = int(preds[idx].item())
+            true_label = int(targets[idx].item())
+            mistakes.append(
+                {
+                    "image": inputs[idx].cpu(),
+                    "true": true_label,
+                    "pred": pred_label,
+                    "confidence": float(probs[idx, pred_label].item() * 100.0),
+                    "true_prob": float(probs[idx, true_label].item() * 100.0),
+                }
+            )
+            if len(mistakes) >= max_samples:
+                return mistakes
+
+    return mistakes
 
 
 def fit(
@@ -106,39 +196,78 @@ def fit(
     criterion: nn.Module,
     optimizer: torch.optim.Optimizer,
     device: torch.device,
-    epochs: int = 30,
-    patience: int = 5,
+    epochs: int = 100,
+    patience: int = 10,
     checkpoint_path: str = "outputs/checkpoints/best_model.pt",
     log_dir: Optional[str] = None,
     scheduler: Optional[torch.optim.lr_scheduler.LRScheduler] = None,
     use_amp: bool = False,
-) -> Dict[str, List[float]]:
+    config: Optional[Dict[str, Any]] = None,
+    grad_clip: Optional[float] = None,
+) -> Dict[str, Any]:
     """
-    Vòng lặp huấn luyện đầy đủ có:
-    - Early Stopping theo Validation Accuracy (giữ lại checkpoint tốt nhất).
-    - Ghi log TensorBoard (train/val loss & accuracy).
-    - Tự động nạp lại checkpoint tốt nhất khi kết thúc huấn luyện.
+    Vòng lặp huấn luyện đầy đủ chuẩn cho P2:
+    - Early Stopping theo Validation Accuracy (chỉ giữ checkpoint tốt nhất, không đụng tập Test).
+    - Ghi log TensorBoard (Loss, Accuracy, LR, thời gian/epoch, Peak VRAM).
+    - Đo thời gian trung bình mỗi epoch và Peak VRAM (MB) phục vụ so sánh FP32 vs Mixed Precision.
+    - Nạp lại checkpoint tốt nhất trước khi kết thúc huấn luyện.
     """
-    early_stopping = EarlyStopping(patience=patience, mode="max", save_path=checkpoint_path)
+    early_stopping = EarlyStopping(
+        patience=patience,
+        mode="max",
+        save_path=checkpoint_path,
+        config=config,
+    )
     writer = SummaryWriter(log_dir=log_dir) if log_dir else None
     scaler = torch.amp.GradScaler("cuda") if (use_amp and device.type == "cuda") else None
 
-    history = {
+    if device.type == "cuda":
+        torch.cuda.reset_peak_memory_stats(device)
+
+    history: Dict[str, Any] = {
         "train_loss": [],
         "train_acc": [],
         "val_loss": [],
         "val_acc": [],
         "lr": [],
         "epoch_time": [],
+        "peak_vram_mb": [],
+        "diverged": False,
+        "best_epoch": 0,
+        "stopped_epoch": 0,
+        "best_val_acc": 0.0,
     }
 
+    stopped_epoch = 0
+
     for epoch in range(1, epochs + 1):
+        stopped_epoch = epoch
+        if device.type == "cuda":
+            torch.cuda.synchronize(device)
         start_time = time.perf_counter()
 
         train_loss, train_acc = train_one_epoch(
-            model, train_loader, criterion, optimizer, device, use_amp=use_amp, scaler=scaler
+            model,
+            train_loader,
+            criterion,
+            optimizer,
+            device,
+            use_amp=use_amp,
+            scaler=scaler,
+            grad_clip=grad_clip,
         )
-        val_loss, val_acc, _, _ = evaluate(model, val_loader, criterion, device)
+
+        if not math.isfinite(train_loss):
+            history["diverged"] = True
+            print(
+                f"[Cảnh báo] Loss phân kỳ (NaN/Inf) tại epoch {epoch}! "
+                f"Dừng huấn luyện an toàn (thường gặp khi bỏ BatchNorm với LR cao)."
+            )
+            break
+
+        val_loss, val_acc, _, _ = evaluate(
+            model, val_loader, criterion, device, use_amp=use_amp
+        )
 
         current_lr = optimizer.param_groups[0]["lr"]
 
@@ -148,6 +277,12 @@ def fit(
             else:
                 scheduler.step()
 
+        if device.type == "cuda":
+            torch.cuda.synchronize(device)
+            vram_mb = torch.cuda.max_memory_allocated(device) / (1024.0**2)
+        else:
+            vram_mb = 0.0
+
         elapsed = time.perf_counter() - start_time
         history["train_loss"].append(train_loss)
         history["train_acc"].append(train_acc)
@@ -155,6 +290,7 @@ def fit(
         history["val_acc"].append(val_acc)
         history["lr"].append(current_lr)
         history["epoch_time"].append(elapsed)
+        history["peak_vram_mb"].append(vram_mb)
 
         if writer is not None:
             writer.add_scalar("Loss/train", train_loss, epoch)
@@ -162,9 +298,13 @@ def fit(
             writer.add_scalar("Accuracy/train", train_acc, epoch)
             writer.add_scalar("Accuracy/val", val_acc, epoch)
             writer.add_scalar("LR", current_lr, epoch)
+            writer.add_scalar("Time/epoch_sec", elapsed, epoch)
+            if device.type == "cuda":
+                writer.add_scalar("System/peak_vram_mb", vram_mb, epoch)
 
+        vram_str = f" | Peak VRAM: {vram_mb:.1f} MB" if device.type == "cuda" else ""
         print(
-            f"Epoch [{epoch:02d}/{epochs:02d}] ({elapsed:.2f}s) | "
+            f"Epoch [{epoch:03d}/{epochs:03d}] ({elapsed:.2f}s{vram_str}) | "
             f"LR: {current_lr:.6f} | "
             f"Train Loss: {train_loss:.4f}, Acc: {train_acc:.2f}% | "
             f"Val Loss: {val_loss:.4f}, Acc: {val_acc:.2f}%"
@@ -180,8 +320,18 @@ def fit(
     if writer is not None:
         writer.close()
 
-    load_checkpoint(model, checkpoint_path, device, optimizer=optimizer, scheduler=scheduler)
-    history["best_epoch"] = [early_stopping.best_epoch]
-    history["best_val_acc"] = [early_stopping.best_score]
-    return history
+    if early_stopping.saved and os.path.exists(checkpoint_path):
+        load_checkpoint(model, checkpoint_path, device, optimizer=optimizer, scheduler=scheduler)
 
+    history["best_epoch"] = early_stopping.best_epoch
+    history["stopped_epoch"] = stopped_epoch
+    history["best_val_acc"] = (
+        early_stopping.best_score if early_stopping.saved else 0.0
+    )
+    history["avg_epoch_time"] = (
+        float(np.mean(history["epoch_time"])) if history["epoch_time"] else 0.0
+    )
+    history["max_peak_vram_mb"] = (
+        float(np.max(history["peak_vram_mb"])) if history["peak_vram_mb"] else 0.0
+    )
+    return history

@@ -1,36 +1,42 @@
-project_name: "template_project"
+# Cấu hình mặc định P2: ResNet-18 (bản 32x32) Baseline trên tập con CIFAR-10 (FP32)
+# Đây là cấu hình gốc làm chuẩn đối chiếu cho toàn bộ bảng Ablation & giữ checkpoint cho P6, P7.
+project_name: "p2_resnet18_baseline"
 
 data:
   data_dir: "./data/raw"
+  samples_per_class: 1000    # 1.000 ảnh/lớp x 10 lớp = 10.000 ảnh tập con train+val
+  subset_seed: 42            # Cố định tập con & chia 9.000 train / 1.000 val giữa mọi cấu hình
+  val_ratio: 0.1             # 10% tập con train -> 1.000 ảnh validation (100 ảnh/lớp)
   batch_size: 128
-  val_ratio: 0.1
   num_classes: 10
+  use_augmentation: true     # RandomCrop(32, padding=4) + RandomHorizontalFlip(p=0.5)
+  num_workers: 2
 
 model:
-  name: "base_model"
-  init_mode: "default"
+  name: "resnet18"
+  use_bn: true
+  use_residual: true
 
 train:
-  seeds: [42, 43, 44]        # Run nhẹ chạy 3 seed; run nặng chạy 1 seed [42]
-  epochs: 30
-  patience: 5                # Early stopping theo Validation metric
+  seeds: [42, 43, 44]        # 3 seed theo quy tắc lộ trình để báo cáo mean ± std
+  epochs: 100
+  patience: 10               # Early stopping theo val accuracy
+  use_amp: false             # Toàn bộ thí nghiệm chính chạy FP32
 
   optimizer:
-    name: "sgd"              # "sgd", "adam", "adamw", "rmsprop"
+    name: "sgd"
     lr: 0.1
-    momentum: 0.9            # Dùng cho sgd / rmsprop
-    weight_decay: 0.0        # Hệ số suy hao trọng số (5e-4 cho SGD ResNet, 0.05 cho AdamW)
+    momentum: 0.9
+    weight_decay: 0.0005     # 5e-4 theo gợi ý lộ trình P2
     nesterov: false
 
   scheduler:
-    name: "cosine"           # "none", "step", "multistep", "cosine", "warmup_cosine", "plateau"
-    warmup_epochs: 3         # Dùng cho warmup_cosine
-    min_lr: 0.0001           # LR tối thiểu cho cosine
-    step_size: 10            # Dùng cho step
-    gamma: 0.1               # Hệ số giảm lr
+    name: "warmup_cosine"    # Warmup 5 epoch + Cosine Annealing
+    warmup_epochs: 5
+    min_lr: 0.00001
 
 output:
   checkpoint_dir: "./outputs/checkpoints"
   log_dir: "./outputs/logs"
   figure_dir: "./outputs/figures"
-
+  result_dir: "./outputs/results"
