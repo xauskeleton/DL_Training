@@ -1,0 +1,51 @@
+# Mục 2 (Ablation 1): Đổi Patch Size từ 4 sang 8 (4x4 = 16 patches thay vì 64 patches)
+# Mọi siêu tham số khác giữ nguyên như MiniViT Baseline (configs/default.yaml).
+project_name: "p3_minivit_patch8"
+
+data:
+  dataset: "cifar10"
+  data_dir: "./data/raw"
+  samples_per_class: 1000
+  subset_seed: 42
+  val_ratio: 0.1
+  image_size: 32
+  batch_size: 128
+  num_classes: 10
+  use_augmentation: true
+  num_workers: 0
+
+model:
+  name: "mini_vit"
+  img_size: 32
+  patch_size: 8              # Thay đổi duy nhất: patch 8 (16 tokens) so với patch 4 (64 tokens)
+  embed_dim: 192
+  depth: 6
+  num_heads: 3
+  mlp_ratio: 4.0
+  dropout: 0.1
+  attn_dropout: 0.0
+  use_pos_embed: true
+  pool: "cls"
+
+train:
+  seeds: [42, 43, 44]
+  epochs: 150
+  patience: 15
+  use_amp: false
+  grad_clip: 1.0
+
+  optimizer:
+    name: "adamw"
+    lr: 0.001
+    weight_decay: 0.05
+
+  scheduler:
+    name: "warmup_cosine"
+    warmup_epochs: 5
+    min_lr: 0.00001
+
+output:
+  checkpoint_dir: "./outputs/checkpoints"
+  log_dir: "./outputs/logs"
+  figure_dir: "./outputs/figures"
+  result_dir: "./outputs/results"

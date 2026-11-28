@@ -1,0 +1,45 @@
+# Mục 1: ResNet-18 (32x32 từ P2) train từ đầu trên cùng tập con CIFAR-10 và CÙNG 150 epoch
+# để so sánh trực tiếp công bằng với MiniViT Baseline (FP32, 3 seeds).
+project_name: "p3_resnet18_scratch"
+
+data:
+  dataset: "cifar10"
+  data_dir: "./data/raw"
+  samples_per_class: 1000
+  subset_seed: 42
+  val_ratio: 0.1
+  image_size: 32
+  batch_size: 128
+  num_classes: 10
+  use_augmentation: true
+  num_workers: 0
+
+model:
+  name: "resnet18"
+  use_bn: true
+  use_residual: true
+
+train:
+  seeds: [42, 43, 44]
+  epochs: 150
+  patience: 15
+  use_amp: false
+  grad_clip: null
+
+  optimizer:
+    name: "sgd"
+    lr: 0.1
+    momentum: 0.9
+    weight_decay: 0.0005
+    nesterov: false
+
+  scheduler:
+    name: "warmup_cosine"
+    warmup_epochs: 5
+    min_lr: 0.00001
+
+output:
+  checkpoint_dir: "./outputs/checkpoints"
+  log_dir: "./outputs/logs"
+  figure_dir: "./outputs/figures"
+  result_dir: "./outputs/results"

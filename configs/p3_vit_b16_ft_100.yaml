@@ -1,0 +1,45 @@
+# Mục 3: ViT-B/16 Pretrained (timm) — Full Fine-tune trên tập con CIFAR-100 (100 ảnh/lớp)
+# Run nặng chạy 1 seed [42], ảnh 224x224, AdamW lr=1e-4, batch 32, max 20 epoch, patience 3, FP32.
+project_name: "p3_vit_b16_ft_100"
+
+data:
+  dataset: "cifar100"
+  data_dir: "./data/raw"
+  samples_per_class: 100     # 100 ảnh/lớp x 100 lớp = 10.000 ảnh (9.000 train / 1.000 val)
+  subset_seed: 42
+  val_ratio: 0.1
+  image_size: 224
+  batch_size: 32
+  num_classes: 100
+  use_augmentation: true
+  num_workers: 0
+
+model:
+  name: "vit_b16"
+  timm_name: "vit_base_patch16_224"
+  pretrained: true
+  freeze_backbone: false     # Full fine-tune toàn bộ mạng (~85.88M tham số)
+  dropout: 0.0
+
+train:
+  seeds: [42]                # Run nặng (ViT pretrained) chạy 1 seed theo lộ trình
+  epochs: 20
+  patience: 3
+  use_amp: false             # FP32 theo lộ trình
+  grad_clip: 1.0
+
+  optimizer:
+    name: "adamw"
+    lr: 0.0001               # 1e-4 cho full fine-tune
+    weight_decay: 0.05
+
+  scheduler:
+    name: "warmup_cosine"
+    warmup_epochs: 2
+    min_lr: 0.000001
+
+output:
+  checkpoint_dir: "./outputs/checkpoints"
+  log_dir: "./outputs/logs"
+  figure_dir: "./outputs/figures"
+  result_dir: "./outputs/results"

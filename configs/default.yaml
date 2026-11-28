@@ -1,36 +1,52 @@
-project_name: "template_project"
+# Cấu hình mặc định p3-visionTrans: MiniViT tự build từ đầu trên tập con CIFAR-10 (FP32)
+# Hyperparams chuẩn theo lộ trình: patch=4, dim=192, depth=6, heads=3, mlp_ratio=4,
+# AdamW lr=1e-3, wd=0.05, warmup 5 epoch + cosine, max 150 epoch, patience=15, 3 seeds.
+project_name: "p3_minivit_baseline"
 
 data:
+  dataset: "cifar10"
   data_dir: "./data/raw"
+  samples_per_class: 1000    # 1.000 ảnh/lớp x 10 lớp = 10.000 ảnh (đúng tập con P2)
+  subset_seed: 42            # Cố định tập con & chia 9.000 train / 1.000 val
+  val_ratio: 0.1             # 10% tập con train -> 1.000 ảnh val (100 ảnh/lớp)
+  image_size: 32
   batch_size: 128
-  val_ratio: 0.1
   num_classes: 10
+  use_augmentation: true     # RandomCrop(32, pad=4) + RandomHorizontalFlip(p=0.5)
+  num_workers: 0
 
 model:
-  name: "base_model"
-  init_mode: "default"
+  name: "mini_vit"
+  img_size: 32
+  patch_size: 4              # 8x8 = 64 patches
+  embed_dim: 192
+  depth: 6
+  num_heads: 3
+  mlp_ratio: 4.0
+  dropout: 0.1
+  attn_dropout: 0.0
+  use_pos_embed: true
+  pool: "cls"                # 'cls' (CLS token) hoặc 'mean' (Average Pooling)
 
 train:
-  seeds: [42, 43, 44]        # Run nhẹ chạy 3 seed; run nặng chạy 1 seed [42]
-  epochs: 30
-  patience: 5                # Early stopping theo Validation metric
+  seeds: [42, 43, 44]        # Run nhẹ chạy 3 seeds để báo cáo mean ± std
+  epochs: 150
+  patience: 15               # Early stopping theo val Top-1 accuracy
+  use_amp: false             # Mọi thí nghiệm chính chạy FP32 theo lộ trình
+  grad_clip: 1.0
 
   optimizer:
-    name: "sgd"              # "sgd", "adam", "adamw", "rmsprop"
-    lr: 0.1
-    momentum: 0.9            # Dùng cho sgd / rmsprop
-    weight_decay: 0.0        # Hệ số suy hao trọng số (5e-4 cho SGD ResNet, 0.05 cho AdamW)
-    nesterov: false
+    name: "adamw"
+    lr: 0.001
+    weight_decay: 0.05
 
   scheduler:
-    name: "cosine"           # "none", "step", "multistep", "cosine", "warmup_cosine", "plateau"
-    warmup_epochs: 3         # Dùng cho warmup_cosine
-    min_lr: 0.0001           # LR tối thiểu cho cosine
-    step_size: 10            # Dùng cho step
-    gamma: 0.1               # Hệ số giảm lr
+    name: "warmup_cosine"
+    warmup_epochs: 5
+    min_lr: 0.00001
 
 output:
   checkpoint_dir: "./outputs/checkpoints"
   log_dir: "./outputs/logs"
   figure_dir: "./outputs/figures"
-
+  result_dir: "./outputs/results"

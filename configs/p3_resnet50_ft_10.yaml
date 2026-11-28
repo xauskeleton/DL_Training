@@ -1,0 +1,45 @@
+# Mục 3: ResNet-50 Pretrained (timm) — Full Fine-tune trên tập con CIFAR-100 ít dữ liệu (10 ảnh/lớp)
+# Đối chiếu trực tiếp với ViT-B/16 (FT & LP) ở mức 10 ảnh/lớp.
+project_name: "p3_resnet50_ft_10"
+
+data:
+  dataset: "cifar100"
+  data_dir: "./data/raw"
+  samples_per_class: 10      # 800 train / 200 val
+  subset_seed: 42
+  val_ratio: 0.2
+  image_size: 224
+  batch_size: 32
+  num_classes: 100
+  use_augmentation: true
+  num_workers: 0
+
+model:
+  name: "resnet50"
+  timm_name: "resnet50"
+  pretrained: true
+  freeze_backbone: false
+  dropout: 0.0
+
+train:
+  seeds: [42]
+  epochs: 20
+  patience: 3
+  use_amp: false
+  grad_clip: 1.0
+
+  optimizer:
+    name: "adamw"
+    lr: 0.0001
+    weight_decay: 0.05
+
+  scheduler:
+    name: "warmup_cosine"
+    warmup_epochs: 2
+    min_lr: 0.000001
+
+output:
+  checkpoint_dir: "./outputs/checkpoints"
+  log_dir: "./outputs/logs"
+  figure_dir: "./outputs/figures"
+  result_dir: "./outputs/results"

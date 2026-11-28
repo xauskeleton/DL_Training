@@ -1,0 +1,44 @@
+# Mục 3: ViT-B/16 Pretrained (timm) — Linear Probe trên tập con CIFAR-100 ít dữ liệu (10 ảnh/lớp)
+# So sánh trực tiếp Linear Probe vs Full Fine-tune trong kịch bản dữ liệu rất nhỏ (few-shot).
+project_name: "p3_vit_b16_lp_10"
+
+data:
+  dataset: "cifar100"
+  data_dir: "./data/raw"
+  samples_per_class: 10      # 800 train / 200 val
+  subset_seed: 42
+  val_ratio: 0.2
+  image_size: 224
+  batch_size: 32
+  num_classes: 100
+  use_augmentation: true
+  num_workers: 0
+
+model:
+  name: "vit_b16"
+  timm_name: "vit_base_patch16_224"
+  pretrained: true
+  freeze_backbone: true
+  dropout: 0.0
+
+train:
+  seeds: [42]
+  epochs: 20
+  patience: 3
+  use_amp: false
+  grad_clip: 1.0
+
+  optimizer:
+    name: "adamw"
+    lr: 0.001
+    weight_decay: 0.01
+
+  scheduler:
+    name: "cosine"
+    min_lr: 0.00001
+
+output:
+  checkpoint_dir: "./outputs/checkpoints"
+  log_dir: "./outputs/logs"
+  figure_dir: "./outputs/figures"
+  result_dir: "./outputs/results"

@@ -1,0 +1,44 @@
+# Mục 3: ViT-B/16 Pretrained (timm) — Linear Probe trên tập con CIFAR-100 (100 ảnh/lớp)
+# Đóng băng toàn bộ backbone, chỉ train lớp head (~76.9K tham số), AdamW lr=1e-3, batch 32.
+project_name: "p3_vit_b16_lp_100"
+
+data:
+  dataset: "cifar100"
+  data_dir: "./data/raw"
+  samples_per_class: 100     # 9.000 train / 1.000 val
+  subset_seed: 42
+  val_ratio: 0.1
+  image_size: 224
+  batch_size: 32
+  num_classes: 100
+  use_augmentation: true
+  num_workers: 0
+
+model:
+  name: "vit_b16"
+  timm_name: "vit_base_patch16_224"
+  pretrained: true
+  freeze_backbone: true      # Linear Probe: chỉ học lớp head (768 -> 100)
+  dropout: 0.0
+
+train:
+  seeds: [42]
+  epochs: 20
+  patience: 3
+  use_amp: false
+  grad_clip: 1.0
+
+  optimizer:
+    name: "adamw"
+    lr: 0.001                # 1e-3 cho linear probe theo gợi ý lộ trình
+    weight_decay: 0.01
+
+  scheduler:
+    name: "cosine"
+    min_lr: 0.00001
+
+output:
+  checkpoint_dir: "./outputs/checkpoints"
+  log_dir: "./outputs/logs"
+  figure_dir: "./outputs/figures"
+  result_dir: "./outputs/results"
