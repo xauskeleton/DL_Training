@@ -32,8 +32,8 @@ def train_one_epoch(
     - Kiểm tra NaN/Inf để dừng an toàn khi thử nghiệm không ổn định (ví dụ bỏ BatchNorm ở LR lớn).
     """
     model.train()
-    total_loss = 0.0
-    correct = 0
+    total_loss = torch.zeros(1, device=device, dtype=torch.float64)
+    correct = torch.zeros(1, device=device, dtype=torch.long)
     total = 0
 
     amp_enabled = bool(use_amp and scaler is not None and device.type == "cuda")
@@ -48,10 +48,6 @@ def train_one_epoch(
             with torch.autocast(device_type="cuda", dtype=torch.float16):
                 logits = model(inputs)
                 loss = criterion(logits, targets)
-            loss_val = loss.item()
-            if not math.isfinite(loss_val):
-                return float("nan"), 0.0
-
             scaler.scale(loss).backward()
             if grad_clip is not None:
                 scaler.unscale_(optimizer)
@@ -61,23 +57,23 @@ def train_one_epoch(
         else:
             logits = model(inputs)
             loss = criterion(logits, targets)
-            loss_val = loss.item()
-            if not math.isfinite(loss_val):
-                return float("nan"), 0.0
-
             loss.backward()
             if grad_clip is not None:
                 torch.nn.utils.clip_grad_norm_(model.parameters(), grad_clip)
             optimizer.step()
 
+        # Cộng dồn ngay trên GPU tensor để tránh ép đồng bộ CPU-GPU ở mỗi batch
         batch_size = inputs.size(0)
-        total_loss += loss_val * batch_size
-        preds = logits.argmax(dim=1)
-        correct += (preds == targets).sum().item()
+        total_loss += loss.detach().to(torch.float64) * batch_size
+        preds = logits.detach().argmax(dim=1)
+        correct += (preds == targets).sum()
         total += batch_size
 
-    avg_loss = total_loss / max(1, total)
-    accuracy = (correct / max(1, total)) * 100.0
+    # Chỉ đồng bộ CPU-GPU 1 lần duy nhất ở cuối epoch
+    avg_loss = (total_loss / max(1, total)).item()
+    if not math.isfinite(avg_loss):
+        return float("nan"), 0.0
+    accuracy = (correct.item() / max(1, total)) * 100.0
     return avg_loss, accuracy
 
 
@@ -93,13 +89,14 @@ def evaluate(
     Đánh giá mô hình trên tập Validation hoặc Test:
     - Bật `model.eval()` để BatchNorm dùng running_mean/running_var cố định và tắt Dropout.
     - Dùng `@torch.no_grad()` để tắt đồ thị tính toán, tiết kiệm VRAM và tăng tốc.
+    - Tránh đồng bộ CPU-GPU từng batch; chỉ chuyển kết quả về CPU 1 lần ở cuối.
     """
     model.eval()
-    total_loss = 0.0
-    correct = 0
+    total_loss = torch.zeros(1, device=device, dtype=torch.float64)
+    correct = torch.zeros(1, device=device, dtype=torch.long)
     total = 0
-    all_preds: List[int] = []
-    all_targets: List[int] = []
+    pred_chunks: List[torch.Tensor] = []
+    target_chunks: List[torch.Tensor] = []
 
     amp_enabled = bool(use_amp and device.type == "cuda")
 
@@ -116,16 +113,18 @@ def evaluate(
             loss = criterion(logits, targets)
 
         batch_size = inputs.size(0)
-        total_loss += loss.item() * batch_size
-        preds = logits.argmax(dim=1)
-        correct += (preds == targets).sum().item()
+        total_loss += loss.detach().to(torch.float64) * batch_size
+        preds = logits.detach().argmax(dim=1)
+        correct += (preds == targets).sum()
         total += batch_size
 
-        all_preds.extend(preds.cpu().tolist())
-        all_targets.extend(targets.cpu().tolist())
+        pred_chunks.append(preds)
+        target_chunks.append(targets)
 
-    avg_loss = total_loss / max(1, total)
-    accuracy = (correct / max(1, total)) * 100.0
+    avg_loss = (total_loss / max(1, total)).item()
+    accuracy = (correct.item() / max(1, total)) * 100.0
+    all_preds = torch.cat(pred_chunks).cpu().tolist() if pred_chunks else []
+    all_targets = torch.cat(target_chunks).cpu().tolist() if target_chunks else []
     return avg_loss, accuracy, all_preds, all_targets
 
 

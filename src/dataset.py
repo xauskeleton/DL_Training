@@ -119,7 +119,7 @@ def get_dataloaders(
     samples_per_class: int = 1000,
     subset_seed: int = 42,
     use_augmentation: bool = True,
-    num_workers: int = 2,
+    num_workers: int = 4,
 ) -> Tuple[DataLoader, DataLoader, DataLoader]:
     """
     Tạo bộ 3 DataLoader (train_loader, val_loader, test_loader) cho P2 — CIFAR-10 subset:
@@ -166,6 +166,8 @@ def get_dataloaders(
     use_cuda = torch.cuda.is_available()
     loader_generator = torch.Generator().manual_seed(seed)
     worker_fn = _seed_worker if num_workers > 0 else None
+    use_persistent = num_workers > 0
+    prefetch = 4 if num_workers > 0 else None
 
     train_loader = DataLoader(
         train_subset,
@@ -173,6 +175,8 @@ def get_dataloaders(
         shuffle=True,
         num_workers=num_workers,
         pin_memory=use_cuda,
+        persistent_workers=use_persistent,
+        prefetch_factor=prefetch,
         generator=loader_generator,
         worker_init_fn=worker_fn,
     )
@@ -182,6 +186,8 @@ def get_dataloaders(
         shuffle=False,
         num_workers=num_workers,
         pin_memory=use_cuda,
+        persistent_workers=use_persistent,
+        prefetch_factor=prefetch,
         worker_init_fn=worker_fn,
     )
     test_loader = DataLoader(
@@ -190,6 +196,7 @@ def get_dataloaders(
         shuffle=False,
         num_workers=num_workers,
         pin_memory=use_cuda,
+        prefetch_factor=prefetch,
         worker_init_fn=worker_fn,
     )
 

@@ -10,17 +10,20 @@ import torch.nn as nn
 import yaml
 
 
-def set_seed(seed: int = 42) -> None:
+def set_seed(seed: int = 42, deterministic: bool = False) -> None:
     """
     Cố định toàn bộ nguồn ngẫu nhiên (Python, NumPy, PyTorch CPU/GPU)
     để kết quả khởi tạo trọng số và thứ tự huấn luyện có thể tái lập.
+    - Mặc định bật `cudnn.benchmark = True` để cuDNN tự chọn thuật toán tích chập
+      nhanh nhất cho ảnh kích thước cố định 32x32 trên GPU.
+    - Truyền `deterministic=True` nếu cần tái lập tuyệt đối từng bit.
     """
     random.seed(seed)
     np.random.seed(seed)
     torch.manual_seed(seed)
     torch.cuda.manual_seed_all(seed)
-    torch.backends.cudnn.deterministic = True
-    torch.backends.cudnn.benchmark = False
+    torch.backends.cudnn.deterministic = deterministic
+    torch.backends.cudnn.benchmark = not deterministic
 
 
 def get_device() -> torch.device:

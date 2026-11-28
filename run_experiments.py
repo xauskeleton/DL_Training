@@ -34,6 +34,8 @@ def parse_args():
     )
     parser.add_argument("--seeds", type=int, nargs="+", default=None, help="Ghi đè danh sách seeds cho mọi thí nghiệm")
     parser.add_argument("--epochs", type=int, default=None, help="Ghi đè số epoch tối đa (hữu ích khi test nhanh)")
+    parser.add_argument("--batch_size", type=int, default=None, help="Ghi đè batch size cho mọi thí nghiệm (VD: 128 hoặc 256)")
+    parser.add_argument("--num_workers", type=int, default=None, help="Ghi đè số DataLoader worker (VD: 4 trên Kaggle)")
     parser.add_argument("--data_dir", type=str, default=None, help="Ghi đè thư mục dữ liệu CIFAR-10")
     parser.add_argument("--skip_sanity_check", action="store_true", help="Bỏ qua sanity check để chạy nhanh hơn")
     return parser.parse_args()
@@ -45,6 +47,10 @@ def _load_with_overrides(config_path: str, args) -> Dict[str, Any]:
         cfg["train"]["seeds"] = args.seeds
     if args.epochs is not None:
         cfg["train"]["epochs"] = args.epochs
+    if args.batch_size is not None:
+        cfg["data"]["batch_size"] = args.batch_size
+    if args.num_workers is not None:
+        cfg["data"]["num_workers"] = args.num_workers
     if args.data_dir is not None:
         cfg["data"]["data_dir"] = args.data_dir
     return cfg
