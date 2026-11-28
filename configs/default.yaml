@@ -10,7 +10,7 @@ data:
   batch_size: 128
   num_classes: 10
   use_augmentation: true     # RandomCrop(32, padding=4) + RandomHorizontalFlip(p=0.5)
-  num_workers: 2
+  num_workers: 0
 
 model:
   name: "resnet18"

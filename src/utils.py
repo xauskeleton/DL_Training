@@ -96,7 +96,11 @@ class EarlyStopping:
     """
     Theo dõi chỉ số trên tập Validation (không bao giờ dùng tập Test).
     Dừng sớm khi chỉ số không cải thiện sau `patience` lần đánh giá liên tiếp,
-    đồng thời tự động lưu lại checkpoint tốt nhất.
+    đồng thời lưu giữ trọng số tốt nhất.
+
+    Tối ưu I/O (`defer_save=True`): giữ bản sao trọng số tốt nhất trong RAM trong lúc train
+    và chỉ ghi file `.pt` ra ổ đĩa 1 lần duy nhất qua `flush()` khi kết thúc huấn luyện
+    (tránh ghi 90-135 MB lên đĩa ảo Kaggle hàng chục lần mỗi seed).
     """
 
     def __init__(
@@ -106,6 +110,7 @@ class EarlyStopping:
         min_delta: float = 0.0,
         save_path: str = "outputs/checkpoints/best_model.pt",
         config: Optional[Dict[str, Any]] = None,
+        defer_save: bool = True,
     ):
         assert mode in ("max", "min"), "mode chỉ nhận 'max' (accuracy/mAP) hoặc 'min' (loss)"
         self.patience = patience
@@ -113,12 +118,14 @@ class EarlyStopping:
         self.min_delta = min_delta
         self.save_path = save_path
         self.config = config
+        self.defer_save = defer_save
 
         self.best_score = -float("inf") if mode == "max" else float("inf")
         self.best_epoch = 0
         self.counter = 0
         self.early_stop = False
         self.saved = False
+        self.best_model_state: Optional[Dict[str, torch.Tensor]] = None
 
     def step(
         self,
@@ -139,21 +146,50 @@ class EarlyStopping:
             self.best_epoch = epoch
             self.counter = 0
             self.saved = True
-            save_checkpoint(
-                model=model,
-                optimizer=optimizer,
-                epoch=epoch,
-                best_metric=current_score,
-                save_path=self.save_path,
-                scheduler=scheduler,
-                config=self.config,
-            )
+            if self.defer_save:
+                self.best_model_state = {
+                    k: v.detach().cpu().clone() for k, v in model.state_dict().items()
+                }
+            else:
+                save_checkpoint(
+                    model=model,
+                    optimizer=optimizer,
+                    epoch=epoch,
+                    best_metric=current_score,
+                    save_path=self.save_path,
+                    scheduler=scheduler,
+                    config=self.config,
+                )
         else:
             self.counter += 1
             if self.counter >= self.patience:
                 self.early_stop = True
 
         return self.early_stop
+
+    def restore_and_save(
+        self,
+        model: nn.Module,
+        device: torch.device,
+        optimizer: Optional[torch.optim.Optimizer] = None,
+        scheduler: Optional[torch.optim.lr_scheduler.LRScheduler] = None,
+    ) -> None:
+        """Khôi phục trọng số tốt nhất vào `model` và ghi checkpoint ra đĩa đúng 1 lần."""
+        if not self.saved:
+            return
+        if self.defer_save and self.best_model_state is not None:
+            model.load_state_dict(self.best_model_state)
+            save_checkpoint(
+                model=model,
+                optimizer=None,  # Chỉ lưu trọng số model + metadata (gọn ~44MB thay vì ~135MB)
+                epoch=self.best_epoch,
+                best_metric=self.best_score,
+                save_path=self.save_path,
+                scheduler=None,
+                config=self.config,
+            )
+        elif os.path.exists(self.save_path):
+            load_checkpoint(model, self.save_path, device, optimizer=optimizer, scheduler=scheduler)
 
 
 def build_scheduler(

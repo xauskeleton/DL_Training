@@ -135,6 +135,12 @@ def parse_args():
     parser.add_argument("--figure_dir", type=str, default=None, help="Thư mục gốc lưu biểu đồ")
     parser.add_argument("--result_dir", type=str, default=None, help="Thư mục lưu file JSON tóm tắt")
     parser.add_argument("--skip_sanity_check", action="store_true", help="Bỏ qua sanity check trước train")
+    parser.add_argument(
+        "--evaluate_test",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="Đánh giá tập Test sau khi train xong (dùng --no-evaluate_test khi quét LR trên Validation)",
+    )
 
     return parser.parse_args()
 
@@ -150,7 +156,7 @@ def _default_config() -> Dict[str, Any]:
             "batch_size": 128,
             "num_classes": 10,
             "use_augmentation": True,
-            "num_workers": 2,
+            "num_workers": 0,
         },
         "model": {
             "name": "resnet18",
@@ -354,7 +360,7 @@ def run_experiment(
             samples_per_class=int(data_cfg.get("samples_per_class", 1000)),
             subset_seed=int(data_cfg.get("subset_seed", 42)),
             use_augmentation=bool(data_cfg.get("use_augmentation", True)),
-            num_workers=int(data_cfg.get("num_workers", 2)),
+            num_workers=int(data_cfg.get("num_workers", 0)),
         )
 
         # 2. Khởi tạo mô hình, loss, optimizer và scheduler
@@ -408,6 +414,7 @@ def run_experiment(
             scheduler=scheduler,
             use_amp=use_amp,
             config=config,
+            use_augmentation=bool(data_cfg.get("use_augmentation", True)),
         )
 
         best_val_acc = float(history["best_val_acc"])
@@ -566,7 +573,11 @@ def run_experiment(
 def main():
     args = parse_args()
     config = build_config_from_args(args)
-    run_experiment(config, evaluate_test=True, skip_sanity_check=args.skip_sanity_check)
+    run_experiment(
+        config,
+        evaluate_test=bool(args.evaluate_test),
+        skip_sanity_check=args.skip_sanity_check,
+    )
 
 
 if __name__ == "__main__":

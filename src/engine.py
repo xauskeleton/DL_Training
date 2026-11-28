@@ -10,7 +10,8 @@ import torch.nn.functional as F
 from torch.utils.data import DataLoader
 from torch.utils.tensorboard import SummaryWriter
 
-from src.utils import EarlyStopping, load_checkpoint
+from src.dataset import augment_cifar10_batch
+from src.utils import EarlyStopping
 
 
 def train_one_epoch(
@@ -22,14 +23,17 @@ def train_one_epoch(
     use_amp: bool = False,
     scaler: Optional[torch.amp.GradScaler] = None,
     grad_clip: Optional[float] = None,
+    use_augmentation: bool = False,
 ) -> Tuple[float, float]:
     """
     Chạy 1 epoch huấn luyện chuẩn:
     - Bật `model.train()` để BatchNorm cập nhật thống kê batch (mean/var) và Dropout hoạt động.
     - Xóa gradient cũ (`optimizer.zero_grad(set_to_none=True)`) trước mỗi bước.
+    - Nếu `use_augmentation=True`, chạy `augment_cifar10_batch()` dạng vectorized ngay trên GPU
+      (thay thế PIL CPU, tương đương toán học 100% với RandomCrop(32, pad=4) + RandomHorizontalFlip).
     - Mặc định chạy FP32 (`use_amp=False`). Khi `use_amp=True` trên CUDA, dùng `torch.autocast`
       kết hợp `GradScaler` để tránh underflow gradient của float16 (phục vụ mục 3 của P2).
-    - Kiểm tra NaN/Inf để dừng an toàn khi thử nghiệm không ổn định (ví dụ bỏ BatchNorm ở LR lớn).
+    - Kiểm tra NaN/Inf ở cuối epoch để dừng an toàn khi thử nghiệm không ổn định (như bỏ BatchNorm ở LR cao).
     """
     model.train()
     total_loss = torch.zeros(1, device=device, dtype=torch.float64)
@@ -41,6 +45,9 @@ def train_one_epoch(
     for inputs, targets in loader:
         inputs = inputs.to(device, non_blocking=True)
         targets = targets.to(device, non_blocking=True)
+
+        if use_augmentation:
+            inputs = augment_cifar10_batch(inputs)
 
         optimizer.zero_grad(set_to_none=True)
 
@@ -203,19 +210,24 @@ def fit(
     use_amp: bool = False,
     config: Optional[Dict[str, Any]] = None,
     grad_clip: Optional[float] = None,
+    use_augmentation: Optional[bool] = None,
 ) -> Dict[str, Any]:
     """
     Vòng lặp huấn luyện đầy đủ chuẩn cho P2:
-    - Early Stopping theo Validation Accuracy (chỉ giữ checkpoint tốt nhất, không đụng tập Test).
+    - Early Stopping theo Validation Accuracy (lưu trọng số tốt nhất trong RAM, ghi đĩa 1 lần ở cuối).
     - Ghi log TensorBoard (Loss, Accuracy, LR, thời gian/epoch, Peak VRAM).
+    - Tự động áp dụng GPU vectorized augmentation nếu `use_augmentation=True` (hoặc theo cờ của `train_loader`).
     - Đo thời gian trung bình mỗi epoch và Peak VRAM (MB) phục vụ so sánh FP32 vs Mixed Precision.
-    - Nạp lại checkpoint tốt nhất trước khi kết thúc huấn luyện.
     """
+    if use_augmentation is None:
+        use_augmentation = bool(getattr(train_loader, "use_augmentation", False))
+
     early_stopping = EarlyStopping(
         patience=patience,
         mode="max",
         save_path=checkpoint_path,
         config=config,
+        defer_save=True,
     )
     writer = SummaryWriter(log_dir=log_dir) if log_dir else None
     scaler = torch.amp.GradScaler("cuda") if (use_amp and device.type == "cuda") else None
@@ -254,6 +266,7 @@ def fit(
             use_amp=use_amp,
             scaler=scaler,
             grad_clip=grad_clip,
+            use_augmentation=use_augmentation,
         )
 
         if not math.isfinite(train_loss):
@@ -319,8 +332,8 @@ def fit(
     if writer is not None:
         writer.close()
 
-    if early_stopping.saved and os.path.exists(checkpoint_path):
-        load_checkpoint(model, checkpoint_path, device, optimizer=optimizer, scheduler=scheduler)
+    # Khôi phục trọng số tốt nhất từ RAM và ghi checkpoint ra đĩa ĐÚNG 1 LẦN
+    early_stopping.restore_and_save(model, device, optimizer=optimizer, scheduler=scheduler)
 
     history["best_epoch"] = early_stopping.best_epoch
     history["stopped_epoch"] = stopped_epoch

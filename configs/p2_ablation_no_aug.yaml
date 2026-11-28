@@ -9,7 +9,7 @@ data:
   batch_size: 128
   num_classes: 10
   use_augmentation: false    # Thay đổi duy nhất: tắt RandomCrop + RandomHorizontalFlip
-  num_workers: 2
+  num_workers: 0
 
 model:
   name: "resnet18"
