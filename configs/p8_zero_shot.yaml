@@ -1,0 +1,33 @@
+project_name: "p8_zero_shot"
+description: "P8 Baseline: Qwen2.5-0.5B-Instruct Zero-Shot (chưa fine-tune), FP32"
+
+data:
+  dataset: "harouzie/vietnews"
+  train_size: 3000
+  val_size: 300
+  test_size: 500
+  subset_seed: 42
+  max_article_tokens: 640
+  max_target_tokens: 224
+  max_seq_length: 1024
+  num_workers: 2
+
+model:
+  name: "Qwen/Qwen2.5-0.5B-Instruct"
+  mode: "zero_shot"
+  precision: "fp32"
+
+train:
+  seed: 42
+  gradient_checkpointing: false
+
+generation:
+  max_new_tokens: 128
+  do_sample: false
+  batch_size: 8
+
+output:
+  checkpoint_dir: "./outputs/checkpoints"
+  log_dir: "./outputs/logs"
+  figure_dir: "./outputs/figures"
+  result_dir: "./outputs/results"

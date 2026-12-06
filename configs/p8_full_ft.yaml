@@ -1,0 +1,46 @@
+project_name: "p8_full_ft"
+description: "P8 Full Fine-tune: Qwen2.5-0.5B-Instruct (100% tham số, lr=2e-5), FP32"
+
+data:
+  dataset: "harouzie/vietnews"
+  train_size: 3000
+  val_size: 300
+  test_size: 500
+  subset_seed: 42
+  max_article_tokens: 640
+  max_target_tokens: 224
+  max_seq_length: 1024
+  num_workers: 2
+
+model:
+  name: "Qwen/Qwen2.5-0.5B-Instruct"
+  mode: "full_ft"
+  precision: "fp32"
+
+train:
+  seed: 42
+  epochs: 3
+  per_device_train_batch_size: 2
+  per_device_eval_batch_size: 4
+  gradient_accumulation_steps: 8
+  learning_rate: 0.00002
+  weight_decay: 0.01
+  warmup_ratio: 0.03
+  lr_scheduler_type: "cosine"
+  max_grad_norm: 1.0
+  eval_steps: 100
+  save_steps: 100
+  logging_steps: 20
+  patience: 3
+  gradient_checkpointing: true
+
+generation:
+  max_new_tokens: 128
+  do_sample: false
+  batch_size: 8
+
+output:
+  checkpoint_dir: "./outputs/checkpoints"
+  log_dir: "./outputs/logs"
+  figure_dir: "./outputs/figures"
+  result_dir: "./outputs/results"

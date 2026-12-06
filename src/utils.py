@@ -1,3 +1,4 @@
+import json
 import os
 import random
 from pathlib import Path
@@ -36,6 +37,52 @@ def load_config(config_path: str) -> Dict[str, Any]:
 def count_parameters(model: nn.Module) -> int:
     """Đếm tổng số tham số được học (requires_grad=True) của mô hình."""
     return sum(p.numel() for p in model.parameters() if p.requires_grad)
+
+
+def count_total_parameters(model: nn.Module) -> int:
+    """Đếm tổng số tham số (cả frozen và trainable) của mô hình."""
+    return sum(p.numel() for p in model.parameters())
+
+
+def format_param_summary(model: nn.Module) -> Dict[str, Any]:
+    """Trả về thống kê tham số trainable, total và phần trăm tham số được train."""
+    trainable = count_parameters(model)
+    total = count_total_parameters(model)
+    pct = (trainable / total * 100.0) if total > 0 else 0.0
+    return {
+        "trainable_params": int(trainable),
+        "total_params": int(total),
+        "trainable_pct": float(pct),
+    }
+
+
+def save_json(data: Any, save_path: str) -> None:
+    """Lưu dictionary/list ra file JSON định dạng UTF-8."""
+    parent = os.path.dirname(save_path)
+    if parent:
+        Path(parent).mkdir(parents=True, exist_ok=True)
+    with open(save_path, "w", encoding="utf-8") as f:
+        json.dump(data, f, indent=2, ensure_ascii=False)
+
+
+def load_json(json_path: str) -> Any:
+    """Đọc dữ liệu từ file JSON UTF-8."""
+    with open(json_path, "r", encoding="utf-8") as f:
+        return json.load(f)
+
+
+def reset_peak_vram(device: torch.device) -> None:
+    """Reset bộ đếm Peak VRAM CUDA trước khi chạy thí nghiệm."""
+    if device.type == "cuda" and torch.cuda.is_available():
+        torch.cuda.reset_peak_memory_stats(device)
+
+
+def get_peak_vram_mb(device: torch.device) -> float:
+    """Lấy mức VRAM đỉnh đã cấp phát (MB) trên GPU hiện tại."""
+    if device.type == "cuda" and torch.cuda.is_available():
+        torch.cuda.synchronize(device)
+        return float(torch.cuda.max_memory_allocated(device) / (1024.0 ** 2))
+    return 0.0
 
 
 def save_checkpoint(

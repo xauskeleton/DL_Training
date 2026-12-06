@@ -1,36 +1,51 @@
-project_name: "template_project"
+project_name: "p8_lora_r8_all"
+description: "P8 Default: Qwen2.5-0.5B-Instruct LoRA rank=8 (all linear layers), FP32"
 
 data:
-  data_dir: "./data/raw"
-  batch_size: 128
-  val_ratio: 0.1
-  num_classes: 10
+  dataset: "harouzie/vietnews"
+  train_size: 3000
+  val_size: 300
+  test_size: 500
+  subset_seed: 42
+  max_article_tokens: 640
+  max_target_tokens: 224
+  max_seq_length: 1024
+  num_workers: 2
 
 model:
-  name: "base_model"
-  init_mode: "default"
+  name: "Qwen/Qwen2.5-0.5B-Instruct"
+  mode: "lora"
+  precision: "fp32"
+  lora:
+    rank: 8
+    alpha: 16
+    dropout: 0.05
+    target_mode: "all_linear"
 
 train:
-  seeds: [42, 43, 44]        # Run nhẹ chạy 3 seed; run nặng chạy 1 seed [42]
-  epochs: 30
-  patience: 5                # Early stopping theo Validation metric
+  seed: 42
+  epochs: 3
+  per_device_train_batch_size: 2
+  per_device_eval_batch_size: 4
+  gradient_accumulation_steps: 8
+  learning_rate: 0.0002
+  weight_decay: 0.01
+  warmup_ratio: 0.03
+  lr_scheduler_type: "cosine"
+  max_grad_norm: 1.0
+  eval_steps: 100
+  save_steps: 100
+  logging_steps: 20
+  patience: 3
+  gradient_checkpointing: true
 
-  optimizer:
-    name: "sgd"              # "sgd", "adam", "adamw", "rmsprop"
-    lr: 0.1
-    momentum: 0.9            # Dùng cho sgd / rmsprop
-    weight_decay: 0.0        # Hệ số suy hao trọng số (5e-4 cho SGD ResNet, 0.05 cho AdamW)
-    nesterov: false
-
-  scheduler:
-    name: "cosine"           # "none", "step", "multistep", "cosine", "warmup_cosine", "plateau"
-    warmup_epochs: 3         # Dùng cho warmup_cosine
-    min_lr: 0.0001           # LR tối thiểu cho cosine
-    step_size: 10            # Dùng cho step
-    gamma: 0.1               # Hệ số giảm lr
+generation:
+  max_new_tokens: 128
+  do_sample: false
+  batch_size: 8
 
 output:
   checkpoint_dir: "./outputs/checkpoints"
   log_dir: "./outputs/logs"
   figure_dir: "./outputs/figures"
-
+  result_dir: "./outputs/results"
