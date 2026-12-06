@@ -1,0 +1,26 @@
+project_name: "p4_yolov8n"
+description: "P4B Separated Ultralytics: YOLOv8n (yolov8n.pt, ít epoch, FP32)"
+
+data:
+  data_dir: "./data/african-wildlife"
+  imgsz: 512
+  batch: 16
+  workers: 2
+
+model:
+  family: "yolov8n"
+  weights: "yolov8n.pt"
+  conf_eval: 0.001
+  iou_nms: 0.6
+
+train:
+  seed: 42
+  epochs: 20
+  patience: 5
+  amp: false
+
+output:
+  project_dir: "./outputs/ultralytics"
+  checkpoint_dir: "./outputs/checkpoints"
+  figure_dir: "./outputs/figures"
+  result_dir: "./outputs/results"

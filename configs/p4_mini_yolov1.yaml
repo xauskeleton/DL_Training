@@ -1,0 +1,45 @@
+project_name: "p4_mini_yolov1_baseline"
+description: "P4A Baseline: Mini YOLOv1 (ResNet-18 pretrained, 448x448, lưới 7x7, lambda_coord=5, lambda_noobj=0.5)"
+
+data:
+  data_dir: "./data/african-wildlife"
+  batch_size: 16
+  num_workers: 2
+  num_classes: 4
+  img_size: 448
+
+model:
+  name: "mini_yolov1"
+  pretrained: true
+  grid_size: 7
+  num_boxes: 2
+  dropout: 0.2
+  box_nms_thresh: 0.5
+  decode_conf_thresh: 0.05
+
+loss:
+  lambda_coord: 5.0
+  lambda_obj: 1.0
+  lambda_noobj: 0.5
+  lambda_class: 1.0
+
+train:
+  seeds: [42]
+  epochs: 60
+  patience: 10
+  grad_clip: 10.0
+
+  optimizer:
+    name: "adam"
+    lr: 0.0001
+    weight_decay: 0.0001
+
+  scheduler:
+    name: "cosine"
+    min_lr: 0.000001
+
+output:
+  checkpoint_dir: "./outputs/checkpoints"
+  log_dir: "./outputs/logs"
+  figure_dir: "./outputs/figures"
+  result_dir: "./outputs/results"
