@@ -7,6 +7,7 @@ import sys
 from typing import Any, Dict, List, Optional, Tuple
 
 import torch
+from tqdm.auto import tqdm
 
 from main import _deep_merge, _default_config, generate_test_attention_rollout, run_experiment
 from src.dataset import GPUBatchTransform, get_dataloaders
@@ -32,6 +33,12 @@ def parse_args():
     parser.add_argument("--num_workers", type=int, default=None, help="Ghi đè num_workers (mặc định 0 với FastCIFARDataset)")
     parser.add_argument("--data_dir", type=str, default=None, help="Ghi đè thư mục dữ liệu gốc")
     parser.add_argument("--skip_sanity_check", action="store_true", help="Bỏ qua sanity check")
+    parser.add_argument(
+        "--show_progress",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="Hiển thị thanh tiến trình tqdm",
+    )
     parser.add_argument(
         "--parallel_2gpu",
         action=argparse.BooleanOptionalAction,
@@ -62,7 +69,7 @@ def _load_with_overrides(config_path: str, args) -> Dict[str, Any]:
     return cfg
 
 
-def _build_cli_cmd(config_path: str, args) -> List[str]:
+def _build_cli_cmd(config_path: str, args, show_progress: Optional[bool] = None) -> List[str]:
     cmd = [sys.executable, "-u", "main.py", "--config", config_path]
     if args.seeds is not None:
         cmd.extend(["--seeds", *[str(s) for s in args.seeds]])
@@ -76,6 +83,8 @@ def _build_cli_cmd(config_path: str, args) -> List[str]:
         cmd.extend(["--data_dir", str(args.data_dir)])
     if args.skip_sanity_check:
         cmd.append("--skip_sanity_check")
+    sp = args.show_progress if show_progress is None else show_progress
+    cmd.append("--show_progress" if sp else "--no-show_progress")
     return cmd
 
 
@@ -121,55 +130,79 @@ def _run_configs(
 
         log_dir = "./outputs/console_logs"
         Path(log_dir).mkdir(parents=True, exist_ok=True)
+        log_fn = tqdm.write if args.show_progress else print
+        exp_pbar = tqdm(
+            total=len(to_run),
+            desc="Experiments (2-GPU)",
+            disable=not args.show_progress,
+            dynamic_ncols=True,
+        )
 
-        for i in range(0, len(to_run), 2):
-            pair = to_run[i : i + 2]
-            if len(pair) == 1:
-                _, path = pair[0]
-                cfg = _load_with_overrides(path, args)
-                cache[path] = run_experiment(
-                    cfg, evaluate_test=True, skip_sanity_check=args.skip_sanity_check
-                )
-                continue
+        try:
+            for i in range(0, len(to_run), 2):
+                pair = to_run[i : i + 2]
+                if len(pair) == 1:
+                    _, path = pair[0]
+                    cfg = _load_with_overrides(path, args)
+                    cache[path] = run_experiment(
+                        cfg,
+                        evaluate_test=True,
+                        skip_sanity_check=args.skip_sanity_check,
+                        show_progress=bool(args.show_progress),
+                    )
+                    exp_pbar.update(1)
+                    continue
 
-            procs = []
-            print(f"\n=== Chạy song song 2 GPU: {[lbl for lbl, _ in pair]} ===")
-            for gpu_idx, (lbl, path) in enumerate(pair):
-                cfg = _load_with_overrides(path, args)
-                proj_name = cfg["project_name"]
-                cmd = _build_cli_cmd(path, args)
-                env = os.environ.copy()
-                env["CUDA_VISIBLE_DEVICES"] = str(gpu_idx)
-                log_path = os.path.join(log_dir, f"{proj_name}.log")
-                log_file = open(log_path, "w", encoding="utf-8")
-                proc = subprocess.Popen(cmd, env=env, stdout=log_file, stderr=subprocess.STDOUT)
-                procs.append((proc, log_file, log_path, lbl, path, cfg))
-                print(f"  [GPU {gpu_idx}] Bắt đầu {lbl} ({proj_name}) -> log: {log_path}")
+                procs = []
+                log_fn(f"\n=== Chạy song song 2 GPU: {[lbl for lbl, _ in pair]} ===")
+                for gpu_idx, (lbl, path) in enumerate(pair):
+                    cfg = _load_with_overrides(path, args)
+                    proj_name = cfg["project_name"]
+                    # Tắt tqdm trong file log con để log không bị nhiễu ký tự \r
+                    cmd = _build_cli_cmd(path, args, show_progress=False)
+                    env = os.environ.copy()
+                    env["CUDA_VISIBLE_DEVICES"] = str(gpu_idx)
+                    log_path = os.path.join(log_dir, f"{proj_name}.log")
+                    log_file = open(log_path, "w", encoding="utf-8")
+                    proc = subprocess.Popen(cmd, env=env, stdout=log_file, stderr=subprocess.STDOUT)
+                    procs.append((proc, log_file, log_path, lbl, path, cfg))
+                    log_fn(f"  [GPU {gpu_idx}] Bắt đầu {lbl} ({proj_name}) -> log: {log_path}")
 
-            for proc, log_file, log_path, lbl, path, cfg in procs:
-                ret = proc.wait()
-                log_file.close()
-                if ret != 0:
-                    with open(log_path, "r", encoding="utf-8", errors="replace") as f:
-                        tail = "".join(f.readlines()[-35:])
-                    raise RuntimeError(f"Thí nghiệm '{lbl}' thất bại (exit={ret}):\n{tail}")
-                res_path = os.path.join(
-                    cfg["output"].get("result_dir", "./outputs/results"),
-                    f"{cfg['project_name']}.json",
-                )
-                with open(res_path, "r", encoding="utf-8") as f:
-                    res = json.load(f)
-                cache[path] = res
-                print(
-                    f"  [Xong] {lbl} | Val Top-1: {res['val_acc_str']}% | "
-                    f"Test Top-1: {res.get('test_acc_str', 'N/A')}% | "
-                    f"Time/Ep: {res['epoch_time_mean_sec']:.2f}s"
-                )
+                for proc, log_file, log_path, lbl, path, cfg in procs:
+                    ret = proc.wait()
+                    log_file.close()
+                    if ret != 0:
+                        with open(log_path, "r", encoding="utf-8", errors="replace") as f:
+                            tail = "".join(f.readlines()[-35:])
+                        raise RuntimeError(f"Thí nghiệm '{lbl}' thất bại (exit={ret}):\n{tail}")
+                    res_path = os.path.join(
+                        cfg["output"].get("result_dir", "./outputs/results"),
+                        f"{cfg['project_name']}.json",
+                    )
+                    with open(res_path, "r", encoding="utf-8") as f:
+                        res = json.load(f)
+                    cache[path] = res
+                    log_fn(
+                        f"  [Xong] {lbl} | Val Top-1: {res['val_acc_str']}% | "
+                        f"Test Top-1: {res.get('test_acc_str', 'N/A')}% | "
+                        f"Time/Ep: {res['epoch_time_mean_sec']:.2f}s"
+                    )
+                    exp_pbar.update(1)
+        finally:
+            exp_pbar.close()
     else:
-        for _, path in to_run:
+        for _, path in tqdm(
+            to_run,
+            desc="Experiments",
+            disable=not args.show_progress,
+            dynamic_ncols=True,
+        ):
             cfg = _load_with_overrides(path, args)
             cache[path] = run_experiment(
-                cfg, evaluate_test=True, skip_sanity_check=args.skip_sanity_check
+                cfg,
+                evaluate_test=True,
+                skip_sanity_check=args.skip_sanity_check,
+                show_progress=bool(args.show_progress),
             )
 
     return [(lbl, cache[path]) for lbl, path in items]

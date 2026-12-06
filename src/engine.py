@@ -1,4 +1,5 @@
 import math
+import sys
 import time
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
@@ -11,6 +12,11 @@ from torch.utils.tensorboard import SummaryWriter
 from tqdm.auto import tqdm
 
 from src.utils import EarlyStopping
+
+
+def _tqdm_mininterval() -> float:
+    """Giảm tần suất ghi dòng khi chạy nền (Kaggle Save & Run All), giữ mượt khi chạy tương tác."""
+    return 1.0 if sys.stderr.isatty() else 5.0
 
 
 def _set_train_mode(model: nn.Module) -> None:
@@ -77,6 +83,7 @@ def train_one_epoch(
         leave=leave,
         disable=not show_progress,
         dynamic_ncols=True,
+        mininterval=_tqdm_mininterval(),
     ):
         inputs = inputs.to(device, non_blocking=True)
         targets = targets.to(device, non_blocking=True)
@@ -158,6 +165,7 @@ def evaluate(
         leave=leave,
         disable=not show_progress,
         dynamic_ncols=True,
+        mininterval=_tqdm_mininterval(),
     ):
         inputs = inputs.to(device, non_blocking=True)
         targets = targets.to(device, non_blocking=True)
@@ -320,6 +328,7 @@ def fit(
         leave=True,
         disable=not show_progress,
         dynamic_ncols=True,
+        mininterval=_tqdm_mininterval(),
     )
 
     for epoch in epoch_pbar:

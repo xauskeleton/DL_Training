@@ -1,5 +1,6 @@
 import copy
 import math
+import sys
 from typing import Callable, Optional, Sequence, Tuple
 
 import torch
@@ -141,6 +142,7 @@ def check_overfit_single_batch(
         desc="[Sanity Check 2] Overfit",
         leave=False,
         dynamic_ncols=True,
+        mininterval=1.0 if sys.stderr.isatty() else 5.0,
     ):
         optimizer.zero_grad()
 
