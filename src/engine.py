@@ -1,187 +1,410 @@
+import os
 import time
-from typing import Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
+import numpy as np
 import torch
 import torch.nn as nn
 from torch.utils.data import DataLoader
 from torch.utils.tensorboard import SummaryWriter
+from tqdm import tqdm
 
-from src.utils import EarlyStopping, load_checkpoint
+from src.dataset import CLASS_NAMES, NUM_CLASSES
+from src.metrics import evaluate_detections
+from src.models import YOLOv1Loss, decode_yolov1_predictions
+from src.utils import EarlyStopping
 
 
-def train_one_epoch(
+def _move_frcnn_targets(
+    targets: List[Dict[str, Any]], device: torch.device
+) -> List[Dict[str, torch.Tensor]]:
+    """Chuyển các tensor trong target Faster R-CNN sang device."""
+    moved: List[Dict[str, torch.Tensor]] = []
+    for t in targets:
+        item: Dict[str, torch.Tensor] = {}
+        for k, v in t.items():
+            if isinstance(v, torch.Tensor):
+                item[k] = v.to(device)
+        moved.append(item)
+    return moved
+
+
+def train_one_epoch_faster_rcnn(
     model: nn.Module,
     loader: DataLoader,
-    criterion: nn.Module,
     optimizer: torch.optim.Optimizer,
     device: torch.device,
-    use_amp: bool = False,
-    scaler: Optional[torch.amp.GradScaler] = None,
-) -> Tuple[float, float]:
-    """
-    Chạy 1 epoch huấn luyện chuẩn.
-    - Bật model.train() để BatchNorm/Dropout hoạt động ở chế độ huấn luyện.
-    - Xoá gradient cũ (optimizer.zero_grad()) trước mỗi batch.
-    - Hỗ trợ FP32 mặc định (use_amp=False) và Mixed Precision khi làm bài so sánh ở P2.
-    """
+    grad_clip: float = 10.0,
+) -> Dict[str, float]:
+    """Train 1 epoch cho Faster R-CNN trên FP32."""
     model.train()
     total_loss = 0.0
-    correct = 0
-    total = 0
+    comp_sums: Dict[str, float] = {}
+    steps = 0
 
-    for inputs, targets in loader:
-        inputs = inputs.to(device)
-        targets = targets.to(device)
+    for images, targets in tqdm(loader, desc="Train FRCNN", leave=False):
+        images_dev = [img.to(device) for img in images]
+        targets_dev = _move_frcnn_targets(targets, device)
 
         optimizer.zero_grad()
+        loss_dict = model(images_dev, targets_dev)
+        losses = sum(loss_dict.values())
 
-        if use_amp and scaler is not None and device.type == "cuda":
-            with torch.autocast(device_type="cuda", dtype=torch.float16):
-                logits = model(inputs)
-                loss = criterion(logits, targets)
-            scaler.scale(loss).backward()
-            scaler.step(optimizer)
-            scaler.update()
-        else:
-            logits = model(inputs)
-            loss = criterion(logits, targets)
-            loss.backward()
-            optimizer.step()
+        if not torch.isfinite(losses):
+            print(f"[Cảnh báo] Phát hiện loss không hữu hạn ({losses.item()}), bỏ qua batch.")
+            continue
 
-        batch_size = inputs.size(0)
-        total_loss += loss.item() * batch_size
-        preds = logits.argmax(dim=1)
-        correct += (preds == targets).sum().item()
-        total += batch_size
+        losses.backward()
+        if grad_clip > 0:
+            torch.nn.utils.clip_grad_norm_(
+                [p for p in model.parameters() if p.requires_grad], max_norm=grad_clip
+            )
+        optimizer.step()
 
-    avg_loss = total_loss / total
-    accuracy = (correct / total) * 100.0
-    return avg_loss, accuracy
+        total_loss += float(losses.item())
+        for k, v in loss_dict.items():
+            comp_sums[k] = comp_sums.get(k, 0.0) + float(v.item())
+        steps += 1
+
+    denom = max(steps, 1)
+    out = {"train_loss": total_loss / denom}
+    for k, v in comp_sums.items():
+        out[k] = v / denom
+    return out
 
 
 @torch.no_grad()
-def evaluate(
+def evaluate_faster_rcnn(
     model: nn.Module,
     loader: DataLoader,
-    criterion: nn.Module,
     device: torch.device,
-) -> Tuple[float, float, List[int], List[int]]:
+    conf_thresh: float = 0.25,
+    collect_samples: bool = False,
+) -> Tuple[Dict[str, Any], List[Dict[str, Any]], List[Dict[str, Any]]]:
     """
-    Đánh giá mô hình trên tập Validation hoặc Test.
-    - Bật model.eval() để cố định BatchNorm/Dropout.
-    - Dùng @torch.no_grad() để tắt theo dõi đạo hàm, tiết kiệm VRAM và tăng tốc.
+    Đánh giá Faster R-CNN trên tập Val hoặc Test (chuyển nhãn 1..4 về 0..3
+    để dùng chung `evaluate_detections` với YOLO).
     """
     model.eval()
-    total_loss = 0.0
-    correct = 0
-    total = 0
-    all_preds: List[int] = []
-    all_targets: List[int] = []
+    predictions: List[Dict[str, Any]] = []
+    ground_truths: List[Dict[str, Any]] = []
 
-    for inputs, targets in loader:
-        inputs = inputs.to(device)
-        targets = targets.to(device)
+    for images, targets in tqdm(loader, desc="Eval FRCNN", leave=False):
+        images_dev = [img.to(device) for img in images]
+        outputs = model(images_dev)
 
-        logits = model(inputs)
-        loss = criterion(logits, targets)
+        for out, tgt in zip(outputs, targets):
+            img_id = int(tgt["image_id"].item())
+            orig_sz = tuple(int(x) for x in tgt["orig_size"].tolist())
 
-        batch_size = inputs.size(0)
-        total_loss += loss.item() * batch_size
-        preds = logits.argmax(dim=1)
-        correct += (preds == targets).sum().item()
-        total += batch_size
+            pred_labels_0 = (out["labels"].detach().cpu() - 1).clamp(min=0)
+            gt_labels_0 = (tgt["labels"].detach().cpu() - 1).clamp(min=0)
 
-        all_preds.extend(preds.cpu().tolist())
-        all_targets.extend(targets.cpu().tolist())
+            predictions.append(
+                {
+                    "image_id": img_id,
+                    "boxes": out["boxes"].detach().cpu(),
+                    "scores": out["scores"].detach().cpu(),
+                    "labels": pred_labels_0,
+                }
+            )
+            gt_entry: Dict[str, Any] = {
+                "image_id": img_id,
+                "boxes": tgt["boxes"].detach().cpu(),
+                "labels": gt_labels_0,
+                "orig_size": orig_sz,
+            }
+            if collect_samples:
+                gt_entry["image_path"] = tgt.get("image_path")
+            ground_truths.append(gt_entry)
 
-    avg_loss = total_loss / total
-    accuracy = (correct / total) * 100.0
-    return avg_loss, accuracy, all_preds, all_targets
+    metrics = evaluate_detections(
+        predictions=predictions,
+        ground_truths=ground_truths,
+        num_classes=NUM_CLASSES,
+        class_names=CLASS_NAMES,
+        conf_thresh=conf_thresh,
+    )
+    return metrics, predictions, ground_truths
 
 
-def fit(
+def train_one_epoch_yolov1(
     model: nn.Module,
-    train_loader: DataLoader,
-    val_loader: DataLoader,
-    criterion: nn.Module,
+    loader: DataLoader,
+    criterion: YOLOv1Loss,
     optimizer: torch.optim.Optimizer,
     device: torch.device,
-    epochs: int = 30,
-    patience: int = 5,
-    checkpoint_path: str = "outputs/checkpoints/best_model.pt",
-    log_dir: Optional[str] = None,
-    scheduler: Optional[torch.optim.lr_scheduler.LRScheduler] = None,
-    use_amp: bool = False,
-) -> Dict[str, List[float]]:
-    """
-    Vòng lặp huấn luyện đầy đủ có:
-    - Early Stopping theo Validation Accuracy (giữ lại checkpoint tốt nhất).
-    - Ghi log TensorBoard (train/val loss & accuracy).
-    - Tự động nạp lại checkpoint tốt nhất khi kết thúc huấn luyện.
-    """
-    early_stopping = EarlyStopping(patience=patience, mode="max", save_path=checkpoint_path)
-    writer = SummaryWriter(log_dir=log_dir) if log_dir else None
-    scaler = torch.amp.GradScaler("cuda") if (use_amp and device.type == "cuda") else None
+    grad_clip: float = 10.0,
+) -> Dict[str, float]:
+    """Train 1 epoch cho Mini YOLOv1 trên FP32."""
+    model.train()
+    total_loss = 0.0
+    comp_sums: Dict[str, float] = {}
+    steps = 0
 
-    history = {
+    for images, grid_targets, _ in tqdm(loader, desc="Train YOLOv1", leave=False):
+        images = images.to(device, non_blocking=True)
+        grid_targets = grid_targets.to(device, non_blocking=True)
+
+        optimizer.zero_grad()
+        preds = model(images)
+        loss, stats = criterion(preds, grid_targets)
+
+        if not torch.isfinite(loss):
+            print(f"[Cảnh báo] Phát hiện loss không hữu hạn ({loss.item()}), bỏ qua batch.")
+            continue
+
+        loss.backward()
+        if grad_clip > 0:
+            torch.nn.utils.clip_grad_norm_(
+                [p for p in model.parameters() if p.requires_grad], max_norm=grad_clip
+            )
+        optimizer.step()
+
+        total_loss += float(loss.item())
+        for k, v in stats.items():
+            comp_sums[k] = comp_sums.get(k, 0.0) + float(v)
+        steps += 1
+
+    denom = max(steps, 1)
+    out = {"train_loss": total_loss / denom}
+    for k, v in comp_sums.items():
+        if k != "loss_total":
+            out[k] = v / denom
+    return out
+
+
+@torch.no_grad()
+def evaluate_yolov1(
+    model: nn.Module,
+    loader: DataLoader,
+    device: torch.device,
+    grid_size: int = 7,
+    num_boxes: int = 2,
+    decode_conf_thresh: float = 0.05,
+    eval_conf_thresh: float = 0.25,
+    nms_thresh: float = 0.5,
+    collect_samples: bool = False,
+) -> Tuple[Dict[str, Any], List[Dict[str, Any]], List[Dict[str, Any]]]:
+    """Đánh giá Mini YOLOv1 bằng bộ evaluator chuẩn của P3 trên hệ pixel ảnh gốc."""
+    model.eval()
+    predictions: List[Dict[str, Any]] = []
+    ground_truths: List[Dict[str, Any]] = []
+
+    for images, _, metas in tqdm(loader, desc="Eval YOLOv1", leave=False):
+        images = images.to(device, non_blocking=True)
+        preds = model(images)
+        orig_sizes = [m["orig_size"] for m in metas]
+        decoded = decode_yolov1_predictions(
+            preds=preds,
+            orig_sizes=orig_sizes,
+            grid_size=grid_size,
+            num_boxes=num_boxes,
+            num_classes=NUM_CLASSES,
+            conf_thresh=decode_conf_thresh,
+            nms_thresh=nms_thresh,
+        )
+
+        for dec, meta in zip(decoded, metas):
+            img_id = meta["image_id"]
+            predictions.append(
+                {
+                    "image_id": img_id,
+                    "boxes": dec["boxes"],
+                    "scores": dec["scores"],
+                    "labels": dec["labels"],
+                }
+            )
+            gt_entry: Dict[str, Any] = {
+                "image_id": img_id,
+                "boxes": meta["gt_boxes_xyxy"],
+                "labels": meta["gt_labels"],
+                "orig_size": meta["orig_size"],
+            }
+            if collect_samples:
+                gt_entry["image_path"] = meta.get("image_path")
+            ground_truths.append(gt_entry)
+
+    metrics = evaluate_detections(
+        predictions=predictions,
+        ground_truths=ground_truths,
+        num_classes=NUM_CLASSES,
+        class_names=CLASS_NAMES,
+        conf_thresh=eval_conf_thresh,
+    )
+    return metrics, predictions, ground_truths
+
+
+def fit_detection(
+    model: nn.Module,
+    model_family: str,
+    train_loader: DataLoader,
+    val_loader: DataLoader,
+    optimizer: torch.optim.Optimizer,
+    scheduler: Optional[torch.optim.lr_scheduler.LRScheduler],
+    device: torch.device,
+    epochs: int,
+    patience: int,
+    checkpoint_path: str,
+    log_dir: str,
+    config: Dict[str, Any],
+    criterion: Optional[YOLOv1Loss] = None,
+) -> Dict[str, Any]:
+    """
+    Vòng lặp huấn luyện chuẩn (FP32) cho cả Faster R-CNN và Mini YOLOv1:
+    - Early stopping theo Validation `mAP@0.5` (không bao giờ dùng tập Test).
+    - Log TensorBoard đầy đủ: train loss, val mAP@0.5, val mAP@[0.5:0.95], LR.
+    - Trả về history và thông tin epoch dừng / epoch tốt nhất.
+    """
+    family = str(model_family).lower()
+    is_frcnn = "faster" in family or "frcnn" in family
+
+    model_cfg = config.get("model", {})
+    grid_size = int(model_cfg.get("grid_size", 7))
+    num_boxes = int(model_cfg.get("num_boxes", 2))
+    nms_thresh = float(model_cfg.get("box_nms_thresh", 0.5))
+    grad_clip = float(config.get("train", {}).get("grad_clip", 10.0))
+
+    writer = SummaryWriter(log_dir=log_dir)
+    early_stopping = EarlyStopping(
+        patience=patience,
+        mode="max",
+        save_path=checkpoint_path,
+        verbose=True,
+        defer_save=False,
+    )
+
+    history: Dict[str, List[float]] = {
         "train_loss": [],
-        "train_acc": [],
-        "val_loss": [],
-        "val_acc": [],
+        "val_map50": [],
+        "val_map50_95": [],
         "lr": [],
-        "epoch_time": [],
     }
+    epoch_times: List[float] = []
+    stopped_epoch = epochs
 
     for epoch in range(1, epochs + 1):
-        start_time = time.perf_counter()
-
-        train_loss, train_acc = train_one_epoch(
-            model, train_loader, criterion, optimizer, device, use_amp=use_amp, scaler=scaler
-        )
-        val_loss, val_acc, _, _ = evaluate(model, val_loader, criterion, device)
-
+        t0 = time.perf_counter()
         current_lr = optimizer.param_groups[0]["lr"]
+
+        if is_frcnn:
+            train_stats = train_one_epoch_faster_rcnn(
+                model=model,
+                loader=train_loader,
+                optimizer=optimizer,
+                device=device,
+                grad_clip=grad_clip,
+            )
+            val_metrics, _, _ = evaluate_faster_rcnn(
+                model=model,
+                loader=val_loader,
+                device=device,
+            )
+        else:
+            assert criterion is not None
+            train_stats = train_one_epoch_yolov1(
+                model=model,
+                loader=train_loader,
+                criterion=criterion,
+                optimizer=optimizer,
+                device=device,
+                grad_clip=grad_clip,
+            )
+            val_metrics, _, _ = evaluate_yolov1(
+                model=model,
+                loader=val_loader,
+                device=device,
+                grid_size=grid_size,
+                num_boxes=num_boxes,
+                nms_thresh=nms_thresh,
+            )
 
         if scheduler is not None:
             if isinstance(scheduler, torch.optim.lr_scheduler.ReduceLROnPlateau):
-                scheduler.step(val_loss if scheduler.mode == "min" else val_acc)
+                scheduler.step(val_metrics["mAP_50"])
             else:
                 scheduler.step()
 
-        elapsed = time.perf_counter() - start_time
-        history["train_loss"].append(train_loss)
-        history["train_acc"].append(train_acc)
-        history["val_loss"].append(val_loss)
-        history["val_acc"].append(val_acc)
-        history["lr"].append(current_lr)
-        history["epoch_time"].append(elapsed)
+        dt = time.perf_counter() - t0
+        epoch_times.append(dt)
 
-        if writer is not None:
-            writer.add_scalar("Loss/train", train_loss, epoch)
-            writer.add_scalar("Loss/val", val_loss, epoch)
-            writer.add_scalar("Accuracy/train", train_acc, epoch)
-            writer.add_scalar("Accuracy/val", val_acc, epoch)
-            writer.add_scalar("LR", current_lr, epoch)
+        t_loss = float(train_stats["train_loss"])
+        v_map50 = float(val_metrics["mAP_50"])
+        v_map5095 = float(val_metrics["mAP_50_95"])
+
+        history["train_loss"].append(t_loss)
+        history["val_map50"].append(v_map50)
+        history["val_map50_95"].append(v_map5095)
+        history["lr"].append(float(current_lr))
+
+        writer.add_scalar("Loss/train", t_loss, epoch)
+        writer.add_scalar("Val/mAP_50", v_map50, epoch)
+        writer.add_scalar("Val/mAP_50_95", v_map5095, epoch)
+        writer.add_scalar("Val/Precision", float(val_metrics["precision"]), epoch)
+        writer.add_scalar("Val/Recall", float(val_metrics["recall"]), epoch)
+        writer.add_scalar("LR", current_lr, epoch)
 
         print(
-            f"Epoch [{epoch:02d}/{epochs:02d}] ({elapsed:.2f}s) | "
-            f"LR: {current_lr:.6f} | "
-            f"Train Loss: {train_loss:.4f}, Acc: {train_acc:.2f}% | "
-            f"Val Loss: {val_loss:.4f}, Acc: {val_acc:.2f}%"
+            f"[Epoch {epoch:02d}/{epochs:02d}] ({dt:.1f}s) lr={current_lr:.6f} | "
+            f"train_loss={t_loss:.4f} | val_mAP@0.5={v_map50 * 100:.2f}% | "
+            f"val_mAP@[0.5:0.95]={v_map5095 * 100:.2f}%"
         )
 
-        if early_stopping.step(val_acc, epoch, model, optimizer, scheduler=scheduler):
+        should_stop = early_stopping.step(
+            current_score=v_map50,
+            epoch=epoch,
+            model=model,
+            optimizer=optimizer,
+            scheduler=scheduler,
+            config=config,
+        )
+        if should_stop:
+            stopped_epoch = epoch
             print(
-                f"--> Early Stopping tại epoch {epoch}! "
-                f"Best Val Acc = {early_stopping.best_score:.2f}% (epoch {early_stopping.best_epoch})"
+                f"  -> Early stopping kích hoạt tại epoch {epoch}. "
+                f"Best val mAP@0.5 = {early_stopping.best_score * 100:.2f}% @ epoch {early_stopping.best_epoch}"
             )
             break
 
-    if writer is not None:
-        writer.close()
+    writer.close()
+    return {
+        "history": history,
+        "best_epoch": int(early_stopping.best_epoch),
+        "stopped_epoch": int(stopped_epoch),
+        "best_val_map50": float(early_stopping.best_score),
+        "avg_epoch_time_sec": float(np.mean(epoch_times)) if epoch_times else 0.0,
+        "total_train_time_sec": float(np.sum(epoch_times)) if epoch_times else 0.0,
+    }
 
-    load_checkpoint(model, checkpoint_path, device, optimizer=optimizer, scheduler=scheduler)
-    history["best_epoch"] = [early_stopping.best_epoch]
-    history["best_val_acc"] = [early_stopping.best_score]
-    return history
 
+@torch.no_grad()
+def measure_fps(
+    predict_one_fn: Callable[[Any], Any],
+    sample_inputs: List[Any],
+    device: torch.device,
+    warmup: int = 10,
+    runs: int = 50,
+) -> Dict[str, float]:
+    """
+    Đo tốc độ suy luận chuẩn ở batch size = 1 (đồng bộ CUDA trước và sau khi bấm giờ).
+    """
+    if not sample_inputs:
+        return {"latency_ms": 0.0, "fps": 0.0}
+
+    n = len(sample_inputs)
+    for i in range(warmup):
+        predict_one_fn(sample_inputs[i % n])
+
+    if device.type == "cuda" and torch.cuda.is_available():
+        torch.cuda.synchronize(device)
+
+    t0 = time.perf_counter()
+    for i in range(runs):
+        predict_one_fn(sample_inputs[i % n])
+    if device.type == "cuda" and torch.cuda.is_available():
+        torch.cuda.synchronize(device)
+    elapsed = time.perf_counter() - t0
+
+    latency_ms = (elapsed / float(max(runs, 1))) * 1000.0
+    fps = float(runs) / max(elapsed, 1e-9)
+    return {"latency_ms": float(latency_ms), "fps": float(fps)}

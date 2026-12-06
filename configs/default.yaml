@@ -1,36 +1,44 @@
-project_name: "template_project"
+project_name: "p3_frcnn_mobilenetv3_baseline"
+description: "P3 Baseline: Faster R-CNN MobileNetV3-Large-FPN (COCO pretrained, full fine-tune, 1000 proposals, default anchors, NMS=0.5)"
 
 data:
-  data_dir: "./data/raw"
-  batch_size: 128
-  val_ratio: 0.1
-  num_classes: 10
+  data_dir: "./data/african-wildlife"
+  batch_size: 4
+  num_workers: 2
+  num_classes: 4
 
 model:
-  name: "base_model"
-  init_mode: "default"
+  name: "faster_rcnn_mobilenet_v3"
+  pretrained: true
+  trainable_backbone_layers: 6
+  min_size: 512
+  max_size: 800
+  rpn_post_nms_top_n_train: 1000
+  rpn_post_nms_top_n_test: 1000
+  anchor_mode: "default"
+  box_nms_thresh: 0.5
+  box_score_thresh: 0.05
 
 train:
-  seeds: [42, 43, 44]        # Run nhẹ chạy 3 seed; run nặng chạy 1 seed [42]
-  epochs: 30
-  patience: 5                # Early stopping theo Validation metric
+  seeds: [42]
+  epochs: 15
+  patience: 3
+  grad_clip: 10.0
 
   optimizer:
-    name: "sgd"              # "sgd", "adam", "adamw", "rmsprop"
-    lr: 0.1
-    momentum: 0.9            # Dùng cho sgd / rmsprop
-    weight_decay: 0.0        # Hệ số suy hao trọng số (5e-4 cho SGD ResNet, 0.05 cho AdamW)
+    name: "sgd"
+    lr: 0.005
+    momentum: 0.9
+    weight_decay: 0.0005
     nesterov: false
 
   scheduler:
-    name: "cosine"           # "none", "step", "multistep", "cosine", "warmup_cosine", "plateau"
-    warmup_epochs: 3         # Dùng cho warmup_cosine
-    min_lr: 0.0001           # LR tối thiểu cho cosine
-    step_size: 10            # Dùng cho step
-    gamma: 0.1               # Hệ số giảm lr
+    name: "multistep"
+    milestones: [10]
+    gamma: 0.1
 
 output:
   checkpoint_dir: "./outputs/checkpoints"
   log_dir: "./outputs/logs"
   figure_dir: "./outputs/figures"
-
+  result_dir: "./outputs/results"

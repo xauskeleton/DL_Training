@@ -1,3 +1,4 @@
+import json
 import os
 import random
 from pathlib import Path
@@ -38,6 +39,20 @@ def count_parameters(model: nn.Module) -> int:
     return sum(p.numel() for p in model.parameters() if p.requires_grad)
 
 
+def count_total_parameters(model: nn.Module) -> int:
+    """Đếm tổng số tham số (cả frozen và trainable) của mô hình."""
+    return sum(p.numel() for p in model.parameters())
+
+
+def save_json(data: Any, save_path: str) -> None:
+    """Lưu dictionary/list ra file JSON định dạng UTF-8 đẹp mắt."""
+    parent = os.path.dirname(save_path)
+    if parent:
+        Path(parent).mkdir(parents=True, exist_ok=True)
+    with open(save_path, "w", encoding="utf-8") as f:
+        json.dump(data, f, indent=2, ensure_ascii=False)
+
+
 def save_checkpoint(
     model: nn.Module,
     optimizer: torch.optim.Optimizer,
@@ -45,15 +60,21 @@ def save_checkpoint(
     best_metric: float,
     save_path: str,
     scheduler: Optional[torch.optim.lr_scheduler.LRScheduler] = None,
+    config: Optional[Dict[str, Any]] = None,
+    extra: Optional[Dict[str, Any]] = None,
 ) -> None:
-    """Lưu trạng thái mô hình, optimizer và scheduler ra file .pt."""
-    Path(os.path.dirname(save_path)).mkdir(parents=True, exist_ok=True)
+    """Lưu trạng thái mô hình, optimizer, scheduler và config ra file .pt."""
+    parent = os.path.dirname(save_path)
+    if parent:
+        Path(parent).mkdir(parents=True, exist_ok=True)
     state = {
         "epoch": epoch,
         "model_state_dict": model.state_dict(),
         "optimizer_state_dict": optimizer.state_dict() if optimizer is not None else None,
         "scheduler_state_dict": scheduler.state_dict() if scheduler is not None else None,
         "best_metric": best_metric,
+        "config": config,
+        "extra": extra,
     }
     torch.save(state, save_path)
 
@@ -88,17 +109,22 @@ class EarlyStopping:
         mode: str = "max",
         min_delta: float = 0.0,
         save_path: str = "outputs/checkpoints/best_model.pt",
+        verbose: bool = True,
+        defer_save: bool = False,
     ):
         assert mode in ("max", "min"), "mode chỉ nhận 'max' (accuracy/mAP) hoặc 'min' (loss)"
         self.patience = patience
         self.mode = mode
         self.min_delta = min_delta
         self.save_path = save_path
+        self.verbose = verbose
+        self.defer_save = defer_save
 
         self.best_score = -float("inf") if mode == "max" else float("inf")
         self.best_epoch = 0
         self.counter = 0
         self.early_stop = False
+        self._best_state_dict: Optional[Dict[str, Any]] = None
 
     def step(
         self,
@@ -107,6 +133,8 @@ class EarlyStopping:
         model: nn.Module,
         optimizer: Optional[torch.optim.Optimizer] = None,
         scheduler: Optional[torch.optim.lr_scheduler.LRScheduler] = None,
+        config: Optional[Dict[str, Any]] = None,
+        extra: Optional[Dict[str, Any]] = None,
     ) -> bool:
         improved = (
             current_score > self.best_score + self.min_delta
@@ -118,20 +146,56 @@ class EarlyStopping:
             self.best_score = current_score
             self.best_epoch = epoch
             self.counter = 0
-            save_checkpoint(
-                model=model,
-                optimizer=optimizer,
-                epoch=epoch,
-                best_metric=current_score,
-                save_path=self.save_path,
-                scheduler=scheduler,
-            )
+            if self.defer_save:
+                self._best_state_dict = {
+                    k: v.detach().cpu().clone() for k, v in model.state_dict().items()
+                }
+            else:
+                save_checkpoint(
+                    model=model,
+                    optimizer=optimizer,
+                    epoch=epoch,
+                    best_metric=current_score,
+                    save_path=self.save_path,
+                    scheduler=scheduler,
+                    config=config,
+                    extra=extra,
+                )
+            if self.verbose:
+                print(f"  [EarlyStopping] Cải thiện tại epoch {epoch}: {current_score:.4f} (lưu best)")
         else:
             self.counter += 1
+            if self.verbose:
+                print(
+                    f"  [EarlyStopping] Không cải thiện ({self.counter}/{self.patience}) "
+                    f"| Best: {self.best_score:.4f} @ epoch {self.best_epoch}"
+                )
             if self.counter >= self.patience:
                 self.early_stop = True
 
         return self.early_stop
+
+    def flush(
+        self,
+        model: nn.Module,
+        optimizer: Optional[torch.optim.Optimizer] = None,
+        scheduler: Optional[torch.optim.lr_scheduler.LRScheduler] = None,
+        config: Optional[Dict[str, Any]] = None,
+        extra: Optional[Dict[str, Any]] = None,
+    ) -> None:
+        """Ghi checkpoint tốt nhất ra đĩa khi dùng defer_save=True."""
+        if self._best_state_dict is not None:
+            model.load_state_dict(self._best_state_dict)
+        save_checkpoint(
+            model=model,
+            optimizer=optimizer,
+            epoch=self.best_epoch,
+            best_metric=self.best_score,
+            save_path=self.save_path,
+            scheduler=scheduler,
+            config=config,
+            extra=extra,
+        )
 
 
 def build_scheduler(
