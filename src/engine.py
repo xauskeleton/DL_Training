@@ -8,6 +8,7 @@ import torch.nn as nn
 import torch.nn.functional as F
 from torch.utils.data import DataLoader
 from torch.utils.tensorboard import SummaryWriter
+from tqdm.auto import tqdm
 
 from src.utils import EarlyStopping
 
@@ -50,6 +51,9 @@ def train_one_epoch(
     use_amp: bool = False,
     scaler: Optional[torch.amp.GradScaler] = None,
     grad_clip: Optional[float] = None,
+    desc: Optional[str] = None,
+    show_progress: bool = True,
+    leave: bool = False,
 ) -> Tuple[float, float, float]:
     """
     Chạy 1 epoch huấn luyện chuẩn (FP32 mặc định theo lộ trình):
@@ -67,7 +71,13 @@ def train_one_epoch(
 
     amp_enabled = bool(use_amp and scaler is not None and device.type == "cuda")
 
-    for inputs, targets in loader:
+    for inputs, targets in tqdm(
+        loader,
+        desc=desc or "Train",
+        leave=leave,
+        disable=not show_progress,
+        dynamic_ncols=True,
+    ):
         inputs = inputs.to(device, non_blocking=True)
         targets = targets.to(device, non_blocking=True)
 
@@ -122,6 +132,9 @@ def evaluate(
     device: torch.device,
     batch_transform: Optional[Callable[..., torch.Tensor]] = None,
     use_amp: bool = False,
+    desc: Optional[str] = None,
+    show_progress: bool = True,
+    leave: bool = False,
 ) -> Tuple[float, float, float, List[int], List[int]]:
     """
     Đánh giá mô hình trên tập Validation hoặc Test:
@@ -139,7 +152,13 @@ def evaluate(
 
     amp_enabled = bool(use_amp and device.type == "cuda")
 
-    for inputs, targets in loader:
+    for inputs, targets in tqdm(
+        loader,
+        desc=desc or "Eval",
+        leave=leave,
+        disable=not show_progress,
+        dynamic_ncols=True,
+    ):
         inputs = inputs.to(device, non_blocking=True)
         targets = targets.to(device, non_blocking=True)
 
@@ -254,6 +273,7 @@ def fit(
     config: Optional[Dict[str, Any]] = None,
     grad_clip: Optional[float] = 1.0,
     show_top5: bool = False,
+    show_progress: bool = True,
 ) -> Dict[str, Any]:
     """
     Vòng lặp huấn luyện đầy đủ chuẩn cho p3-visionTrans:
@@ -293,8 +313,16 @@ def fit(
 
     stopped_epoch = 0
     best_val_top5 = 0.0
+    log_fn = tqdm.write if show_progress else print
+    epoch_pbar = tqdm(
+        range(1, epochs + 1),
+        desc="Epochs",
+        leave=True,
+        disable=not show_progress,
+        dynamic_ncols=True,
+    )
 
-    for epoch in range(1, epochs + 1):
+    for epoch in epoch_pbar:
         stopped_epoch = epoch
         if device.type == "cuda":
             torch.cuda.synchronize(device)
@@ -310,11 +338,14 @@ def fit(
             use_amp=use_amp,
             scaler=scaler,
             grad_clip=grad_clip,
+            desc=f"Epoch {epoch:03d}/{epochs:03d} [Train]",
+            show_progress=show_progress,
+            leave=False,
         )
 
         if not math.isfinite(train_loss):
             history["diverged"] = True
-            print(f"[Cảnh báo] Loss phân kỳ (NaN/Inf) tại epoch {epoch}! Dừng huấn luyện an toàn.")
+            log_fn(f"[Cảnh báo] Loss phân kỳ (NaN/Inf) tại epoch {epoch}! Dừng huấn luyện an toàn.")
             break
 
         val_loss, val_acc, val_top5, _, _ = evaluate(
@@ -324,6 +355,9 @@ def fit(
             device=device,
             batch_transform=batch_transform,
             use_amp=use_amp,
+            desc=f"Epoch {epoch:03d}/{epochs:03d} [Val]",
+            show_progress=show_progress,
+            leave=False,
         )
 
         current_lr = optimizer.param_groups[0]["lr"]
@@ -365,7 +399,7 @@ def fit(
 
         vram_str = f" | VRAM: {vram_mb:.0f} MB" if device.type == "cuda" else ""
         top5_str = f", Top-5: {val_top5:.2f}%" if show_top5 else ""
-        print(
+        log_fn(
             f"Epoch [{epoch:03d}/{epochs:03d}] ({elapsed:.2f}s{vram_str}) | "
             f"LR: {current_lr:.6f} | "
             f"Train Loss: {train_loss:.4f}, Acc: {train_acc:.2f}% | "
@@ -377,12 +411,20 @@ def fit(
         if early_stopping.best_score > prev_best:
             best_val_top5 = val_top5
 
+        epoch_pbar.set_postfix(
+            loss=f"{train_loss:.4f}",
+            val_top1=f"{val_acc:.2f}%",
+            best=f"{early_stopping.best_score:.2f}%",
+        )
+
         if should_stop:
-            print(
+            log_fn(
                 f"--> Early Stopping tại epoch {epoch}! "
                 f"Best Val Top-1 = {early_stopping.best_score:.2f}% (epoch {early_stopping.best_epoch})"
             )
             break
+
+    epoch_pbar.close()
 
     if writer is not None:
         writer.close()

@@ -12,6 +12,7 @@ import numpy as np
 from PIL import Image
 import torch
 import torch.nn.functional as F
+from tqdm.auto import tqdm
 
 from src.attention_rollout import ViTAttentionRollout, overlay_attention_map
 from src.dataset import (
@@ -365,7 +366,7 @@ def main():
     )
     print("-----------------------------------------------------------------------------")
 
-    for img_path in image_paths:
+    for img_path in tqdm(image_paths, desc="Inference", dynamic_ncols=True):
         tensor, orig_img, resized_rgb = preprocess_input(img_path, image_size, norm_mean, norm_std)
         top_preds, attn_mask, latency_ms = _predict_single(
             model=model,
@@ -381,7 +382,7 @@ def main():
         top_str = " | ".join(
             f"{rank}. {cls} ({prob:.1f}%)" for rank, (cls, prob) in enumerate(top_preds, 1)
         )
-        print(f"[{filename}] ({latency_ms:.2f} ms) -> {top_str}")
+        tqdm.write(f"[{filename}] ({latency_ms:.2f} ms) -> {top_str}")
 
         results.append(
             {

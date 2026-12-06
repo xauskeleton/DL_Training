@@ -154,6 +154,12 @@ def parse_args():
     parser.add_argument("--result_dir", type=str, default=None, help="Thư mục lưu file JSON tóm tắt")
     parser.add_argument("--skip_sanity_check", action="store_true", help="Bỏ qua sanity check trước train")
     parser.add_argument(
+        "--show_progress",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="Hiển thị thanh tiến trình tqdm khi train/eval",
+    )
+    parser.add_argument(
         "--evaluate_test",
         action=argparse.BooleanOptionalAction,
         default=True,
@@ -412,6 +418,7 @@ def run_experiment(
     num_rollout_samples: int = 6,
     head_fusion: str = "mean",
     discard_ratio: float = 0.5,
+    show_progress: bool = True,
 ) -> Dict[str, Any]:
     """
     Chạy đầy đủ 1 cấu hình thí nghiệm qua danh sách `seeds`:
@@ -599,6 +606,7 @@ def run_experiment(
             config=ckpt_config,
             grad_clip=grad_clip,
             show_top5=show_top5,
+            show_progress=show_progress,
         )
 
         best_val_acc = float(history["best_val_acc"])
@@ -651,6 +659,9 @@ def run_experiment(
                     device=device,
                     batch_transform=batch_transform,
                     use_amp=use_amp,
+                    desc=f"[{project_name}] Test",
+                    show_progress=show_progress,
+                    leave=False,
                 )
                 per_class_acc = compute_per_class_accuracy(y_true, y_pred, class_names)
 
@@ -821,6 +832,7 @@ def main():
         num_rollout_samples=int(args.num_rollout_samples),
         head_fusion=str(args.head_fusion),
         discard_ratio=float(args.discard_ratio),
+        show_progress=bool(args.show_progress),
     )
 
 

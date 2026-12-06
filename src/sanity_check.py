@@ -5,6 +5,7 @@ from typing import Callable, Optional, Sequence, Tuple
 import torch
 import torch.nn as nn
 from torch.utils.data import DataLoader
+from tqdm.auto import tqdm
 
 from src.dataset import CIFAR10_CLASSES, CIFAR10_MEAN, CIFAR10_STD
 from src.engine import _set_train_mode
@@ -135,7 +136,12 @@ def check_overfit_single_batch(
     final_acc = 0.0
     grad_verified = False
 
-    for step_idx in range(1, steps + 1):
+    for step_idx in tqdm(
+        range(1, steps + 1),
+        desc="[Sanity Check 2] Overfit",
+        leave=False,
+        dynamic_ncols=True,
+    ):
         optimizer.zero_grad()
 
         if step_idx == 2:
