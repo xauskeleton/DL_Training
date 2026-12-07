@@ -1,5 +1,5 @@
-# Ablation 4.4 (P2): Đổi DUY NHẤT Residual Connection từ Có sang Không (PlainNet-18)
-project_name: "p2_ablation_no_residual"
+# P9 Ablation Cutout cạnh 20 pixel (chiếm tối đa 39.06% diện tích ảnh 32x32)
+project_name: "p9_cutout_len20"
 
 data:
   data_dir: "./data/raw"
@@ -9,17 +9,19 @@ data:
   batch_size: 128
   num_classes: 10
   use_augmentation: true
+  cutout_length: 20
+  cutout_holes: 1
   num_workers: 0
 
 model:
   name: "resnet18"
   use_bn: true
-  use_residual: false        # Thay đổi duy nhất: bỏ toàn bộ kết nối tắt (skip connections)
+  use_residual: true
 
 train:
   seeds: [42, 43, 44]
-  epochs: 100
-  patience: 10
+  epochs: 200
+  patience: 15
   use_amp: false
 
   optimizer:
@@ -27,12 +29,12 @@ train:
     lr: 0.1
     momentum: 0.9
     weight_decay: 0.0005
-    nesterov: false
+    nesterov: true
 
   scheduler:
-    name: "warmup_cosine"
-    warmup_epochs: 5
-    min_lr: 0.00001
+    name: "multistep"
+    milestones: [60, 120, 160]
+    gamma: 0.2
 
 output:
   checkpoint_dir: "./outputs/checkpoints"

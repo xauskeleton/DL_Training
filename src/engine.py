@@ -10,6 +10,7 @@ import torch.nn.functional as F
 from torch.utils.data import DataLoader
 from torch.utils.tensorboard import SummaryWriter
 
+from src.cutout import cutout_cifar10_batch
 from src.dataset import augment_cifar10_batch
 from src.utils import EarlyStopping
 
@@ -24,6 +25,8 @@ def train_one_epoch(
     scaler: Optional[torch.amp.GradScaler] = None,
     grad_clip: Optional[float] = None,
     use_augmentation: bool = False,
+    cutout_length: int = 0,
+    cutout_holes: int = 1,
 ) -> Tuple[float, float]:
     """
     Chạy 1 epoch huấn luyện chuẩn:
@@ -31,6 +34,7 @@ def train_one_epoch(
     - Xóa gradient cũ (`optimizer.zero_grad(set_to_none=True)`) trước mỗi bước.
     - Nếu `use_augmentation=True`, chạy `augment_cifar10_batch()` dạng vectorized ngay trên GPU
       (thay thế PIL CPU, tương đương toán học 100% với RandomCrop(32, pad=4) + RandomHorizontalFlip).
+    - Nếu `cutout_length > 0`, chạy `cutout_cifar10_batch()` sau bước augmentation & Normalize.
     - Mặc định chạy FP32 (`use_amp=False`). Khi `use_amp=True` trên CUDA, dùng `torch.autocast`
       kết hợp `GradScaler` để tránh underflow gradient của float16 (phục vụ mục 3 của P2).
     - Kiểm tra NaN/Inf ở cuối epoch để dừng an toàn khi thử nghiệm không ổn định (như bỏ BatchNorm ở LR cao).
@@ -48,6 +52,10 @@ def train_one_epoch(
 
         if use_augmentation:
             inputs = augment_cifar10_batch(inputs)
+        if cutout_length > 0 and cutout_holes > 0:
+            inputs = cutout_cifar10_batch(
+                inputs, length=cutout_length, n_holes=cutout_holes
+            )
 
         optimizer.zero_grad(set_to_none=True)
 
@@ -211,16 +219,22 @@ def fit(
     config: Optional[Dict[str, Any]] = None,
     grad_clip: Optional[float] = None,
     use_augmentation: Optional[bool] = None,
+    cutout_length: Optional[int] = None,
+    cutout_holes: Optional[int] = None,
 ) -> Dict[str, Any]:
     """
-    Vòng lặp huấn luyện đầy đủ chuẩn cho P2:
+    Vòng lặp huấn luyện đầy đủ chuẩn cho P2 & P9:
     - Early Stopping theo Validation Accuracy (lưu trọng số tốt nhất trong RAM, ghi đĩa 1 lần ở cuối).
     - Ghi log TensorBoard (Loss, Accuracy, LR, thời gian/epoch, Peak VRAM).
-    - Tự động áp dụng GPU vectorized augmentation nếu `use_augmentation=True` (hoặc theo cờ của `train_loader`).
-    - Đo thời gian trung bình mỗi epoch và Peak VRAM (MB) phục vụ so sánh FP32 vs Mixed Precision.
+    - Tự động áp dụng GPU vectorized augmentation & Cutout nếu được bật.
+    - Đo thời gian trung bình mỗi epoch và Peak VRAM (MB) phục vụ so sánh hiệu năng.
     """
     if use_augmentation is None:
         use_augmentation = bool(getattr(train_loader, "use_augmentation", False))
+    if cutout_length is None:
+        cutout_length = int(getattr(train_loader, "cutout_length", 0))
+    if cutout_holes is None:
+        cutout_holes = int(getattr(train_loader, "cutout_holes", 1))
 
     early_stopping = EarlyStopping(
         patience=patience,
@@ -267,6 +281,8 @@ def fit(
             scaler=scaler,
             grad_clip=grad_clip,
             use_augmentation=use_augmentation,
+            cutout_length=cutout_length,
+            cutout_holes=cutout_holes,
         )
 
         if not math.isfinite(train_loss):

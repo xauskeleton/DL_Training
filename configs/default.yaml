@@ -1,15 +1,16 @@
-# Cấu hình mặc định P2: ResNet-18 (bản 32x32) Baseline trên tập con CIFAR-10 (FP32)
-# Đây là cấu hình gốc làm chuẩn đối chiếu cho toàn bộ bảng Ablation & giữ checkpoint cho P6, P7.
-project_name: "p2_resnet18_baseline"
+# Cấu hình mặc định P9: ResNet-18 (32x32) + Cutout tự code (length=16, n_holes=1) trên tập con CIFAR-10 của P2
+project_name: "p9_cutout_len16"
 
 data:
   data_dir: "./data/raw"
-  samples_per_class: 1000    # 1.000 ảnh/lớp x 10 lớp = 10.000 ảnh tập con train+val
-  subset_seed: 42            # Cố định tập con & chia 9.000 train / 1.000 val giữa mọi cấu hình
-  val_ratio: 0.1             # 10% tập con train -> 1.000 ảnh validation (100 ảnh/lớp)
+  samples_per_class: 1000    # 1.000 ảnh/lớp x 10 lớp = 10.000 ảnh tập con train+val (giống P2)
+  subset_seed: 42            # Cố định đúng 9.000 ảnh train / 1.000 ảnh val như P2
+  val_ratio: 0.1
   batch_size: 128
   num_classes: 10
   use_augmentation: true     # RandomCrop(32, padding=4) + RandomHorizontalFlip(p=0.5)
+  cutout_length: 16          # Độ dài cạnh ô vuông Cutout (pixel), mặc định paper cho CIFAR-10 = 16
+  cutout_holes: 1            # Số ô vuông mỗi ảnh = 1
   num_workers: 0
 
 model:
@@ -18,22 +19,22 @@ model:
   use_residual: true
 
 train:
-  seeds: [42, 43, 44]        # 3 seed theo quy tắc lộ trình để báo cáo mean ± std
-  epochs: 100
-  patience: 10               # Early stopping theo val accuracy
-  use_amp: false             # Toàn bộ thí nghiệm chính chạy FP32
+  seeds: [42, 43, 44]        # 3 seed để báo cáo mean ± std
+  epochs: 200                # Số epoch tối đa theo repo uoguelph-mlrg/Cutout
+  patience: 15               # Early stopping theo val accuracy trên tập con (theo gợi ý P9)
+  use_amp: false             # Chạy FP32
 
   optimizer:
     name: "sgd"
     lr: 0.1
     momentum: 0.9
-    weight_decay: 0.0005     # 5e-4 theo gợi ý lộ trình P2
-    nesterov: false
+    weight_decay: 0.0005     # 5e-4 theo repo tác giả
+    nesterov: true           # Nesterov momentum theo repo tác giả
 
   scheduler:
-    name: "warmup_cosine"    # Warmup 5 epoch + Cosine Annealing
-    warmup_epochs: 5
-    min_lr: 0.00001
+    name: "multistep"        # Giảm lr theo mốc [60, 120, 160], gamma=0.2 giống repo tác giả
+    milestones: [60, 120, 160]
+    gamma: 0.2
 
 output:
   checkpoint_dir: "./outputs/checkpoints"

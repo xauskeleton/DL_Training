@@ -7,10 +7,12 @@ from typing import Any, Dict, List
 import numpy as np
 import torch.nn as nn
 
+from src.cutout import cutout_cifar10_batch
 from src.dataset import (
     CIFAR10_CLASSES,
     CIFAR10_MEAN,
     CIFAR10_STD,
+    augment_cifar10_batch,
     get_dataloaders,
     summarize_dataset_splits,
 )
@@ -42,12 +44,13 @@ from src.visualize import (
     plot_learning_curves,
     plot_misclassified_samples,
     plot_per_class_accuracy,
+    plot_sample_grid,
 )
 
 
 def parse_args():
     parser = argparse.ArgumentParser(
-        description="Khung huấn luyện Deep Learning P2 — CNN & ResNet-18 trên tập con CIFAR-10"
+        description="Khung huấn luyện Deep Learning P9 — Tái hiện Cutout trên tập con CIFAR-10 (P2)"
     )
 
     parser.add_argument(
@@ -74,6 +77,8 @@ def parse_args():
         default=None,
         help="Bật/tắt Data Augmentation (RandomCrop + RandomHorizontalFlip)",
     )
+    parser.add_argument("--cutout_length", type=int, default=None, help="Độ dài cạnh ô vuông Cutout (0 = tắt)")
+    parser.add_argument("--cutout_holes", type=int, default=None, help="Số ô vuông Cutout trên mỗi ảnh")
 
     # Mô hình
     parser.add_argument(
@@ -120,12 +125,20 @@ def parse_args():
     parser.add_argument("--momentum", type=float, default=None, help="Momentum (cho SGD/RMSprop)")
     parser.add_argument("--weight_decay", type=float, default=None, help="Weight Decay")
     parser.add_argument(
+        "--nesterov",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="Bật/tắt Nesterov momentum cho SGD",
+    )
+    parser.add_argument(
         "--scheduler",
         type=str,
         default=None,
         choices=["none", "fixed", "step", "multistep", "cosine", "warmup_cosine", "plateau"],
         help="LR Scheduler",
     )
+    parser.add_argument("--milestones", type=int, nargs="+", default=None, help="Các mốc epoch cho MultiStepLR")
+    parser.add_argument("--gamma", type=float, default=None, help="Hệ số giảm LR cho StepLR/MultiStepLR")
     parser.add_argument("--warmup_epochs", type=int, default=None, help="Số epoch warmup (cho warmup_cosine)")
     parser.add_argument("--min_lr", type=float, default=None, help="LR tối thiểu cho cosine")
 
@@ -147,7 +160,7 @@ def parse_args():
 
 def _default_config() -> Dict[str, Any]:
     return {
-        "project_name": "p2_resnet18_baseline",
+        "project_name": "p9_cutout_len16",
         "data": {
             "data_dir": "./data/raw",
             "samples_per_class": 1000,
@@ -156,6 +169,8 @@ def _default_config() -> Dict[str, Any]:
             "batch_size": 128,
             "num_classes": 10,
             "use_augmentation": True,
+            "cutout_length": 0,
+            "cutout_holes": 1,
             "num_workers": 0,
         },
         "model": {
@@ -169,18 +184,20 @@ def _default_config() -> Dict[str, Any]:
         },
         "train": {
             "seeds": [42, 43, 44],
-            "epochs": 100,
-            "patience": 10,
+            "epochs": 200,
+            "patience": 15,
             "use_amp": False,
             "optimizer": {
                 "name": "sgd",
                 "lr": 0.1,
                 "momentum": 0.9,
                 "weight_decay": 5e-4,
-                "nesterov": False,
+                "nesterov": True,
             },
             "scheduler": {
-                "name": "warmup_cosine",
+                "name": "multistep",
+                "milestones": [60, 120, 160],
+                "gamma": 0.2,
                 "warmup_epochs": 5,
                 "min_lr": 1e-5,
             },
@@ -230,6 +247,8 @@ def build_config_from_args(args) -> Dict[str, Any]:
         "num_classes": args.num_classes,
         "num_workers": args.num_workers,
         "use_augmentation": args.use_augmentation,
+        "cutout_length": args.cutout_length,
+        "cutout_holes": args.cutout_holes,
     }
     for key, val in data_map.items():
         if val is not None:
@@ -263,6 +282,7 @@ def build_config_from_args(args) -> Dict[str, Any]:
         "lr": args.lr,
         "momentum": args.momentum,
         "weight_decay": args.weight_decay,
+        "nesterov": args.nesterov,
     }
     for key, val in opt_map.items():
         if val is not None:
@@ -270,6 +290,8 @@ def build_config_from_args(args) -> Dict[str, Any]:
 
     sched_map = {
         "name": args.scheduler,
+        "milestones": args.milestones,
+        "gamma": args.gamma,
         "warmup_epochs": args.warmup_epochs,
         "min_lr": args.min_lr,
     }
@@ -318,6 +340,8 @@ def run_experiment(
 
     seeds: List[int] = list(train_cfg["seeds"])
     use_amp = bool(train_cfg.get("use_amp", False))
+    cutout_length = int(data_cfg.get("cutout_length", 0))
+    cutout_holes = int(data_cfg.get("cutout_holes", 1))
 
     print("\n======================================================================")
     print(
@@ -326,10 +350,11 @@ def run_experiment(
     )
     print(
         f"Optimizer: {train_cfg['optimizer']['name']} (lr={train_cfg['optimizer']['lr']}, "
-        f"wd={train_cfg['optimizer'].get('weight_decay', 0.0)}) | "
+        f"wd={train_cfg['optimizer'].get('weight_decay', 0.0)}, "
+        f"nesterov={train_cfg['optimizer'].get('nesterov', False)}) | "
         f"Scheduler: {train_cfg['scheduler']['name']} | "
         f"Aug: {data_cfg['use_augmentation']} | "
-        f"BN: {model_cfg.get('use_bn', True)} | Residual: {model_cfg.get('use_residual', True)}"
+        f"Cutout: length={cutout_length}, holes={cutout_holes}"
     )
     print("======================================================================")
 
@@ -361,6 +386,8 @@ def run_experiment(
             subset_seed=int(data_cfg.get("subset_seed", 42)),
             use_augmentation=bool(data_cfg.get("use_augmentation", True)),
             num_workers=int(data_cfg.get("num_workers", 0)),
+            cutout_length=cutout_length,
+            cutout_holes=cutout_holes,
         )
 
         # 2. Khởi tạo mô hình, loss, optimizer và scheduler
@@ -391,6 +418,24 @@ def run_experiment(
                     mean=CIFAR10_MEAN,
                     std=CIFAR10_STD,
                 )
+                if cutout_length > 0 or bool(data_cfg.get("use_augmentation", True)):
+                    sample_imgs, sample_lbls = next(iter(train_loader))
+                    if bool(data_cfg.get("use_augmentation", True)):
+                        sample_imgs = augment_cifar10_batch(sample_imgs)
+                    if cutout_length > 0 and cutout_holes > 0:
+                        sample_imgs = cutout_cifar10_batch(
+                            sample_imgs, length=cutout_length, n_holes=cutout_holes
+                        )
+                    plot_sample_grid(
+                        images=sample_imgs,
+                        labels=sample_lbls,
+                        class_names=CIFAR10_CLASSES,
+                        save_path=os.path.join(exp_fig_dir, "dataloader_samples_cutout.png"),
+                        mean=CIFAR10_MEAN,
+                        std=CIFAR10_STD,
+                        max_samples=16,
+                        title=f"Training Batch After Aug + Cutout (L={cutout_length})",
+                    )
                 check_initial_loss(
                     model, train_loader, criterion, int(data_cfg["num_classes"]), device
                 )
@@ -415,6 +460,8 @@ def run_experiment(
             use_amp=use_amp,
             config=config,
             use_augmentation=bool(data_cfg.get("use_augmentation", True)),
+            cutout_length=cutout_length,
+            cutout_holes=cutout_holes,
         )
 
         best_val_acc = float(history["best_val_acc"])
@@ -463,16 +510,18 @@ def run_experiment(
                 )
                 per_class_acc = compute_per_class_accuracy(y_true, y_pred, CIFAR10_CLASSES)
 
+            test_err = 100.0 - float(test_acc)
             print(
                 f"[Seed {seed}] Best Val Acc: {best_val_acc:.2f}% (epoch {history['best_epoch']}, "
                 f"dừng ở epoch {history['stopped_epoch']}) | "
-                f"Test Loss: {test_loss:.4f} | Test Acc: {test_acc:.2f}%"
+                f"Test Loss: {test_loss:.4f} | Test Acc: {test_acc:.2f}% | Test Error: {test_err:.2f}%"
             )
             test_accuracies.append(float(test_acc))
             test_losses.append(float(test_loss))
             per_class_runs.append(per_class_acc)
 
             seed_record["test_acc"] = float(test_acc)
+            seed_record["test_err"] = float(test_err)
             seed_record["test_loss"] = float(test_loss)
             seed_record["per_class_acc"] = per_class_acc
 
@@ -539,9 +588,14 @@ def run_experiment(
 
     if evaluate_test and test_accuracies:
         test_mean, test_std = get_mean_std(test_accuracies)
+        test_errors = [100.0 - float(a) for a in test_accuracies]
+        err_mean, err_std = get_mean_std(test_errors)
         summary["test_acc_mean"] = test_mean
         summary["test_acc_std"] = test_std
         summary["test_acc_str"] = summarize_seeds(test_accuracies, decimals=2)
+        summary["test_err_mean"] = err_mean
+        summary["test_err_std"] = err_std
+        summary["test_err_str"] = summarize_seeds(test_errors, decimals=2)
 
         per_class_summary = {}
         for cls_name in CIFAR10_CLASSES:
@@ -554,9 +608,15 @@ def run_experiment(
     print("\n======================================================================")
     print(f"TỔNG HỢP [{project_name}] ({len(seeds)} seeds: {seeds})")
     print(f"  - Số tham số        : {num_params:,}")
+    print(f"  - Cutout            : length={cutout_length}, holes={cutout_holes}")
     print(f"  - Val Accuracy      : {summary['val_acc_str']}%")
     if evaluate_test and test_accuracies:
         print(f"  - Test Accuracy     : {summary['test_acc_str']}%")
+        print(f"  - Test Error        : {summary['test_err_str']}%")
+        print(
+            f"[TEST RESULT] [{project_name}] Test Acc: {summary['test_acc_str']}% | "
+            f"Test Error: {summary['test_err_str']}%"
+        )
         print("  - Accuracy từng lớp :", summary["per_class_test_acc"])
     print(f"  - Epoch dừng        : {summary['stopped_epochs']} (Best: {summary['best_epochs']})")
     print(f"  - Thời gian / Epoch : {time_mean:.2f} ± {time_std:.2f} s")

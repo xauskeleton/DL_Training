@@ -1,14 +1,6 @@
-# Project 2: CNN — Training Loop & Ablation Study (CIFAR-10 Subset)
+# Giai đoạn 6 — P9 (`p9_cutout`): Tái hiện Paper Cutout (DeVries & Taylor, 2017)
 
-Branch `p2-cnn` triển khai toàn bộ **P2 — CNN: training loop và ablation** theo [lo-trinh-project-deep-learning.md](lo-trinh-project-deep-learning.md) trên nền bộ khung chuẩn từ nhánh `main`.
-
-Mục tiêu của P2:
-1. Hoàn thiện bộ khung huấn luyện chuẩn dùng lại cho các project sau (Dataset/DataLoader, training/eval loop, cố định seed, Early Stopping, TensorBoard, lưu/nạp checkpoint, YAML + CLI).
-2. So sánh **MLP (từ P1)** với **SmallCNN** có số tham số tương đương trên cùng tập con CIFAR-10.
-3. Thử nghiệm **Mixed Precision** (`torch.autocast` + `GradScaler`) so với **FP32** về thời gian/epoch, Peak VRAM và accuracy *(toàn bộ thí nghiệm chính trong lộ trình vẫn chạy FP32)*.
-4. Huấn luyện **ResNet-18 (bản 32×32)** và thực hiện **Ablation Study** (mỗi lần chỉ đổi đúng 1 yếu tố, 3 seed `42, 43, 44`): Optimizer, LR schedule, BatchNorm, Residual connection, Data Augmentation.
-5. Quét **5 giá trị Learning Rate theo thang log** chọn trên Validation.
-6. Lưu giữ checkpoint **ResNet-18 tốt nhất** để tái sử dụng trực tiếp ở **P6 (Pruning)** và **P7 (Quantization)**.
+Branch `p9_cutout` triển khai đầy đủ **P9 — Tái hiện paper Cutout** (*DeVries & Taylor, 2017 — "Improved Regularization of Convolutional Neural Networks with Cutout"*, [arXiv:1708.04552](https://arxiv.org/abs/1708.04552), repo chính thức [uoguelph-mlrg/Cutout](https://github.com/uoguelph-mlrg/Cutout)) dựa trực tiếp trên bộ khung **P2 (`p2-cnn`)** và tập con **CIFAR-10 (10.000 ảnh train+val, giữ nguyên 10.000 ảnh test)**.
 
 ---
 
@@ -16,212 +8,167 @@ Mục tiêu của P2:
 
 ```text
 DL_Training/
+├── author_repo/                    # Bản chuyển thể từ repo chính thức uoguelph-mlrg/Cutout
+│   ├── model/resnet.py             # ResNet-18 bản 32x32 (11,173,962 params), gỡ Variable lỗi thời
+│   ├── util/cutout.py              # Lớp Cutout(n_holes, length) nguyên bản từ repo tác giả
+│   ├── util/misc.py                # CSVLogger cập nhật tương thích Python 3
+│   ├── train.py                    # Giữ nguyên CLI README + tập con P2 + Early Stopping (patience=15)
+│   └── PATCH_NOTES.md              # Ghi chép chi tiết toàn bộ lỗi PyTorch 2.x và chỗ phải sửa
 ├── configs/
-│   ├── default.yaml                  # ResNet-18 Baseline (32×32, SGD+WarmupCosine, BN, Residual, Aug, FP32)
-│   ├── p2_mlp.yaml                   # Mục 2: MLP từ P1 (820,874 tham số, Adam lr=1e-3, 50 epochs)
-│   ├── p2_small_cnn.yaml             # Mục 2: SmallCNN tương đương tham số (815,946 tham số, Adam lr=1e-3, 50 epochs)
-│   ├── p2_resnet18_amp.yaml          # Mục 3: ResNet-18 Mixed Precision (torch.autocast + GradScaler)
-│   ├── p2_ablation_adamw.yaml        # Mục 4.1: Đổi Optimizer -> AdamW (lr=1e-3, wd=0.05)
-│   ├── p2_ablation_fixed_lr.yaml     # Mục 4.2: Đổi LR Schedule -> LR cố định (none)
-│   ├── p2_ablation_no_bn.yaml        # Mục 4.3: Tắt BatchNorm (use_bn=false)
-│   ├── p2_ablation_no_residual.yaml  # Mục 4.4: Tắt Residual Connection / PlainNet-18 (use_residual=false)
-│   └── p2_ablation_no_aug.yaml       # Mục 4.5: Tắt Data Augmentation (use_augmentation=false)
+│   ├── default.yaml                # Mặc định: ResNet-18 + Cutout tự code L=16 (SGD Nesterov + MultiStepLR)
+│   ├── p9_cutout_len0.yaml         # Không Cutout (baseline tự code, length=0)
+│   ├── p9_cutout_len8.yaml         # Ablation Cutout cạnh 8 px (6.25% diện tích)
+│   ├── p9_cutout_len12.yaml        # Ablation Cutout cạnh 12 px (14.06% diện tích)
+│   ├── p9_cutout_len16.yaml        # Cutout cạnh 16 px (25.00% diện tích — chuẩn paper cho CIFAR-10)
+│   └── p9_cutout_len20.yaml        # Ablation Cutout cạnh 20 px (39.06% diện tích)
 ├── src/
-│   ├── dataset.py                    # Tập con CIFAR-10 (1.000/lớp), chia stratified 90/10 cố định, chống rò rỉ aug
-│   ├── models.py                     # MLP, SmallCNN, ResNet18CIFAR (32×32, tương thích P6 Pruning & P7 Quantization)
-│   ├── engine.py                     # train_one_epoch(), evaluate(), fit(), per-class accuracy, AMP & Peak VRAM tracking
-│   ├── sanity_check.py               # Karpathy checklist: mẫu DataLoader, loss ~ ln(10), overfit 1 batch + kiểm tra grad
-│   ├── utils.py                      # set_seed(), EarlyStopping, checkpoint kèm config, optimizer/scheduler factory
-│   └── visualize.py                  # Learning curves, Confusion Matrix, Per-class Acc, Misclassified, Ablation & LR sweep
-├── main.py                           # Chạy huấn luyện + đánh giá 1 cấu hình bất kỳ (YAML + CLI override)
-├── run_experiments.py                # Chạy lại toàn bộ thí nghiệm P2 bằng 1 lệnh duy nhất
-├── inference.py                      # Suy luận trên 1 ảnh hoặc thư mục (~20 ảnh ngoài CIFAR-10), trả về Top-3 + độ trễ
-├── p2_cnn.ipynb                      # Notebook chạy toàn bộ P2 trên Kaggle / Google Colab
-└── README.md                         # Hướng dẫn tái lập, báo cáo và trả lời câu hỏi kiểm tra
+│   ├── cutout.py                   # Bản tự code Cutout (PaperCutout + cutout_cifar10_batch GPU vectorized)
+│   ├── dataset.py                  # Tập con CIFAR-10 cố định của P2 (9.000 train / 1.000 val / 10.000 test)
+│   ├── models.py                   # ResNet18CIFAR (32x32, 11,173,962 params)
+│   ├── engine.py                   # Training loop + Early Stopping + GPU Augmentation + Cutout + TensorBoard
+│   ├── sanity_check.py             # Karpathy checklist trước train
+│   ├── utils.py                    # Seed, YAML, EarlyStopping, SGD Nesterov, MultiStepLR
+│   └── visualize.py                # Lưới 16 ảnh đối chiếu, biểu đồ so sánh bản cài đặt & ablation length
+├── main.py                         # Huấn luyện & đánh giá 1 cấu hình YAML (+ báo cáo cả Test Acc & Test Error)
+├── run_experiments.py              # Chạy trọn bộ P9 bằng 1 lệnh (hỗ trợ song song 2×T4 + heartbeat)
+├── inference.py                    # Suy luận đơn lẻ hoặc so sánh trực tiếp No-Cutout vs Cutout (ảnh sạch & che khuất)
+├── p9_cutout.ipynb                 # Notebook Kaggle 2×T4 / Colab thực thi toàn bộ P9
+└── README.md                       # Tài liệu hướng dẫn, báo cáo đối chiếu & trả lời câu hỏi kiểm tra
 ```
 
 ---
 
-## 2. Hướng Dẫn Cài Đặt & Chạy Lại Bằng Một Lệnh
+## 2. Hướng Dẫn Cài Đặt & Chạy Lại
 
 ```bash
 pip install -r requirements.txt
 ```
 
-### Chạy toàn bộ chuỗi thí nghiệm P2 bằng 1 lệnh duy nhất
+### Chạy trọn bộ thí nghiệm P9 bằng 1 lệnh duy nhất
 ```bash
 python run_experiments.py --suite all
 ```
-Lệnh trên sẽ lần lượt chạy:
-- Mục 2: `MLP` vs `SmallCNN` (`--suite mlp_vs_cnn`)
-- Mục 3: `ResNet-18 FP32` vs `Mixed Precision (AMP)` (`--suite amp`)
-- Mục 4: `ResNet-18 Baseline` + 5 biến thể Ablation (`--suite ablation`)
-- Mục 5: Quét 5 giá trị LR theo thang log `0.001, 0.005, 0.02, 0.1, 0.5` (`--suite lr_sweep`)
+Chuỗi trên sẽ tự động thực hiện tuần tự:
+1. `--suite verify_cutout`: vẽ lưới 16 ảnh đối chiếu bản repo tác giả vs bản tự code (`outputs/figures/p9_cutout_visual_check_16.png`) và kiểm tra sai số số học tuyệt đối = `0.0`.
+2. `--suite author_repo`: chạy repo tác giả (`author_repo/train.py`) có và không Cutout qua 3 seed `[42, 43, 44]`.
+3. `--suite ablation`: chạy bản tự code với 5 kích thước `0, 8, 12, 16, 20` px qua 3 seed `[42, 43, 44]`.
+4. `--suite report`: tổng hợp Bảng 1, Bảng 2 và vẽ biểu đồ tại `outputs/results/p9_summary.md` và `outputs/figures/`.
 
-Sau khi chạy xong, toàn bộ bảng Markdown và file tổng hợp được xuất tại `outputs/results/p2_summary.md` và `outputs/results/p2_summary.json`, cùng biểu đồ trong `outputs/figures/`.
-
-### Chạy riêng từng thí nghiệm qua `main.py`
+### Chạy trực tiếp repo tác giả đúng theo lệnh README của paper
 ```bash
-# Mục 2: MLP (P1) vs SmallCNN (số tham số tương đương)
-python main.py --config configs/p2_mlp.yaml
-python main.py --config configs/p2_small_cnn.yaml
-
-# Mục 3: FP32 Baseline vs Mixed Precision (AMP)
-python main.py --config configs/default.yaml
-python main.py --config configs/p2_resnet18_amp.yaml
-
-# Mục 4: ResNet-18 Ablation (mỗi lần chỉ đổi 1 yếu tố so với default.yaml)
-python main.py --config configs/p2_ablation_adamw.yaml
-python main.py --config configs/p2_ablation_fixed_lr.yaml
-python main.py --config configs/p2_ablation_no_bn.yaml
-python main.py --config configs/p2_ablation_no_residual.yaml
-python main.py --config configs/p2_ablation_no_aug.yaml
-
-# Mục 5: Quét 5 giá trị LR theo thang log (chọn theo Validation, chỉ test 1 lần ở cuối)
-python run_experiments.py --suite lr_sweep --lrs 0.001 0.005 0.02 0.1 0.5
+cd author_repo
+# Có Cutout (L=16):
+python train.py --dataset cifar10 --model resnet18 --data_augmentation --cutout --length 16
+# Không Cutout:
+python train.py --dataset cifar10 --model resnet18 --data_augmentation
 ```
 
-### Xem biểu đồ quá trình huấn luyện trên TensorBoard
+### Chạy suy luận so sánh trên ảnh ngoài CIFAR-10 (bao gồm ảnh bị che khuất một phần)
 ```bash
-tensorboard --logdir outputs/logs
-```
-
-### Chạy Inference trên 1 ảnh hoặc thư mục ~20 ảnh ngoài CIFAR-10
-```bash
-# Trên 1 ảnh bất kỳ
-python inference.py --input path/to/image.jpg --checkpoint outputs/checkpoints/p2_resnet18_baseline/best_model.pt
-
-# Trên cả thư mục chứa ~20 ảnh ngoài bộ dữ liệu
-python inference.py --input path/to/external_images_dir/ --checkpoint outputs/checkpoints/p2_resnet18_baseline/best_model.pt --save_result outputs/figures/inference_grid_20.png
+python inference.py --prepare_demo_external --input ./data/external_p9 \
+  --checkpoint outputs/checkpoints/p9_cutout_len0/best_model.pt \
+  --checkpoint_cutout outputs/checkpoints/p9_cutout_len16/best_model.pt \
+  --save_result outputs/figures/p9_inference_comparison.png
 ```
 
 ---
 
-## 3. Báo Cáo Thực Nghiệm P2
+## 3. Dữ Liệu & Hyperparameters (Cố Định Khớp P2 & Repo Cutout)
 
-### 3.1. Dữ liệu (CIFAR-10 Subset cố định bằng seed)
-- **Bộ dữ liệu gốc:** CIFAR-10 gồm 60,000 ảnh màu RGB kích thước $32 \times 32$ thuộc 10 lớp: `airplane`, `automobile`, `bird`, `cat`, `deer`, `dog`, `frog`, `horse`, `ship`, `truck` (50,000 train + 10,000 test).
-- **Cách lấy tập con & chia Train / Val / Test (cố định bằng `subset_seed = 42`):**
-  - Lấy mẫu phân tầng cân bằng (stratified sampling) đúng **1,000 ảnh/lớp** từ 50,000 ảnh train gốc $\rightarrow$ **10,000 ảnh** tập con.
-  - Trong từng lớp, tách đúng **10%** (100 ảnh/lớp) làm tập Validation và **90%** (900 ảnh/lớp) làm tập Train:
-    - **Train Set:** **9,000 ảnh** (900 ảnh/lớp, 10 lớp cân bằng).
-    - **Validation Set:** **1,000 ảnh** (100 ảnh/lớp, 10 lớp cân bằng).
-    - **Test Set:** giữ nguyên **10,000 ảnh** gốc của CIFAR-10 (1,000 ảnh/lớp), chỉ đánh giá **đúng 1 lần ở cuối**.
-  - Hai đối tượng `datasets.CIFAR10` riêng biệt được khởi tạo cho Train và Val để đảm bảo Data Augmentation (`RandomCrop(32, padding=4)` + `RandomHorizontalFlip(p=0.5)`) **chỉ** áp dụng trên tập Train, không rò rỉ sang Val/Test.
-- **Chuẩn hóa:** `ToTensor()` rồi `Normalize(mean=(0.4914, 0.4822, 0.4465), std=(0.2470, 0.2435, 0.2616))`.
-- **Ảnh minh họa mẫu sau DataLoader:** tự động sinh tại `outputs/figures/<project_name>/dataloader_samples.png`.
-
-### 3.2. Dự đoán trước khi chạy (Ghi trước khi chạy thí nghiệm)
-
-| Thí nghiệm | Kết quả kỳ vọng | Lý do dự đoán | Kết quả thực tế | Giải thích chỗ lệch |
-| :--- | :--- | :--- | :--- | :--- |
-| **Mục 2: MLP vs SmallCNN** (~821K vs ~816K tham số) | SmallCNN vượt MLP rất rõ (MLP ~45–52%, SmallCNN ~72–78%) | MLP làm phẳng ảnh thành vector 3,072 chiều nên phá vỡ cấu trúc không gian 2D và không có tính bất biến tịnh tiến; CNN chia sẻ bộ lọc cục bộ học biên/hình khối hiệu quả hơn hẳn với cùng số tham số | *(Điền sau khi chạy)* | *(Điền sau khi chạy)* |
-| **Mục 3: FP32 vs Mixed Precision (AMP)** | Accuracy tương đương nhau (chênh < 0.5%); AMP nhanh hơn ~1.3×–1.8× trên GPU Tensor Core (T4) và giảm Peak VRAM ~20–35% | `autocast(float16)` tận dụng Tensor Core và giảm một nửa bộ nhớ activation; `GradScaler` giữ gradient nhỏ không bị underflow | *(Điền sau khi chạy)* | *(Điền sau khi chạy)* |
-| **Mục 4.1: SGD+Momentum vs AdamW** | SGD+Momentum+Cosine đạt test accuracy cao hơn AdamW một chút (~1–3%) và tổng quát hóa tốt hơn, dù AdamW hội tụ nhanh hơn ở các epoch đầu | Trên các bài phân loại ảnh cổ điển (CIFAR/ImageNet) với ResNet, SGD+momentum thường tìm được cực tiểu phẳng hơn (flatter minima) so với AdamW | *(Điền sau khi chạy)* | *(Điền sau khi chạy)* |
-| **Mục 4.2: Warmup+Cosine vs LR cố định (0.1)** | LR cố định (0.1) tụt accuracy đáng kể (~5–12% thấp hơn) và đường val loss/acc dao động mạnh | Giữ LR = 0.1 suốt quá trình khiến trọng số nhảy quanh đáy cực tiểu, không thể tinh chỉnh mượt xuống vùng tối ưu như lịch giảm Cosine | *(Điền sau khi chạy)* | *(Điền sau khi chạy)* |
-| **Mục 4.3: Có vs Không có BatchNorm** | Không có BatchNorm ở `lr=0.1` sẽ rất khó học hoặc phân kỳ (NaN/loss nổ), accuracy tụt sâu | Không có chuẩn hóa activation giữa 18 lớp, phương sai tín hiệu và gradient phình to theo chiều sâu khi dùng LR cao `0.1` | *(Điền sau khi chạy)* | *(Điền sau khi chạy)* |
-| **Mục 4.4: Có vs Không có Residual (PlainNet-18)** | Bỏ skip connection làm accuracy giảm rõ rệt (~3–8%) và hội tụ chậm hơn | Mạng 18 lớp không có đường tắt gradient gặp hiện tượng suy giảm (degradation problem) và mặt loss gồ ghề hơn hẳn ResNet | *(Điền sau khi chạy)* | *(Điền sau khi chạy)* |
-| **Mục 4.5: Có vs Không có Data Augmentation** | Không có RandomCrop + Flip gây overfitting nặng (train acc ~100% sớm) và test accuracy tụt mạnh (~5–10%) | Tập train chỉ có 9,000 ảnh trong khi ResNet-18 có 11.17M tham số; không tăng cường dữ liệu khiến model học thuộc ảnh train thay vì đặc trưng tổng quát | *(Điền sau khi chạy)* | *(Điền sau khi chạy)* |
-| **Mục 5: LR Sweep 5 giá trị (`0.001..0.5`)** | Đồ thị Val Acc dạng chữ U ngược: `0.001` quá chậm (underfit), đỉnh tốt nhất quanh `0.02–0.1`, `0.5` dao động hoặc tụt mạnh | LR quá nhỏ khiến bước cập nhật quá bé trong 100 epoch; LR quá lớn vượt ngưỡng ổn định của gradient descent | *(Điền sau khi chạy)* | *(Điền sau khi chạy)* |
-
-### 3.3. Checklist Sanity Check trước khi Train thật (Karpathy Recipe)
-Tất cả được tích hợp tự động trong [`src/sanity_check.py`](src/sanity_check.py) và chạy trước seed đầu tiên của mỗi cấu hình:
-- [x] **Sanity Check 0 — Kiểm tra mẫu & nhãn sau DataLoader:** in `shape=(B, 3, 32, 32)`, `dtype`, khoảng giá trị pixel, kiểm tra nhãn nằm trong `[0..9]` và xuất lưới ảnh `dataloader_samples.png`.
-- [x] **Sanity Check 1 — Loss ban đầu $\approx \ln(C)$:** kiểm tra Cross-Entropy Loss lúc khởi tạo xấp xỉ $\ln(10) \approx 2.3026$.
-- [x] **Sanity Check 2 — Overfit 1 batch nhỏ (32 mẫu):** sao chép model bằng `deepcopy`, train tối đa 200 bước về Loss $\approx 0$ và Accuracy $= 100\%$.
-- [x] **Kiểm tra `model.train()` / `model.eval()` và `optimizer.zero_grad()`:** xác nhận gradient khác 0 sau `loss.backward()`, được xóa về 0 sau `zero_grad()`, và bật đúng chế độ `train()` / `eval()` trong `src/engine.py`.
+- **Dữ liệu (`subset_seed=42`):** Lấy từ tập train gốc CIFAR-10 (`50.000` ảnh, 10 lớp) đúng `1.000` ảnh/lớp = `10.000` ảnh, chia stratified `90/10` thành **`9.000` ảnh train** (`900`/lớp) và **`1.000` ảnh validation** (`100`/lớp); giữ nguyên **`10.000` ảnh test** gốc chỉ dùng 1 lần ở cuối.
+- **Data Augmentation:** `RandomCrop(32, padding=4)` + `RandomHorizontalFlip(p=0.5)` chỉ áp dụng cho tập train.
+- **Model:** ResNet-18 bản 32×32 (`conv1` 3×3 stride 1, không MaxPool đầu), **`11,173,962` tham số**, chạy **FP32**.
+- **Hyperparams (theo repo tác giả + Early Stopping P9):**
+  - Optimizer: `SGD`, `lr=0.1`, `momentum=0.9`, `weight_decay=5e-4`, `nesterov=True`.
+  - LR Scheduler: `MultiStepLR(milestones=[60, 120, 160], gamma=0.2)`.
+  - Batch size: `128`, tối đa `200` epoch, **Early Stopping theo Validation Accuracy với `patience=15`**.
+  - Seeds: `[42, 43, 44]` (báo cáo **Test Accuracy** và **Test Error** dưới dạng `mean ± std`).
 
 ---
 
-### 3.4. Bảng Kết Quả Thực Nghiệm (`mean ± std` qua 3 seed: `42, 43, 44`)
+## 4. Ghi Chép Nghiên Cứu Bắt Buộc
 
-#### Bảng A — So sánh MLP (P1) và SmallCNN có số tham số tương đương (Adam lr=1e-3, max 50 epochs)
-| Mô hình | Số tham số | Val Accuracy (%) | Test Accuracy (%) | Epoch dừng (3 seeds) | Thời gian / Epoch (s) |
-| :--- | :---: | :---: | :---: | :---: | :---: |
-| **MLP (P1: 3072 → 256 → 128 → 10)** | 820,874 | *(chạy để điền)* | *(chạy để điền)* | | |
-| **SmallCNN (4 Conv + 3 MaxPool + GAP)** | 815,946 | *(chạy để điền)* | *(chạy để điền)* | | |
+### 4.1. Các lỗi gặp & chỗ phải sửa khi chạy repo của tác giả (`uoguelph-mlrg/Cutout`)
+*(Chi tiết đầy đủ nằm tại [author_repo/PATCH_NOTES.md](author_repo/PATCH_NOTES.md)):*
 
-#### Bảng B — So sánh FP32 và Mixed Precision (`torch.autocast` + `GradScaler`) trên ResNet-18
-| Chế độ | Val Accuracy (%) | Test Accuracy (%) | Thời gian / Epoch (s) | Peak VRAM (MB) | Epoch dừng |
-| :--- | :---: | :---: | :---: | :---: | :---: |
-| **ResNet-18 FP32 (Baseline)** | *(chạy để điền)* | *(chạy để điền)* | | | |
-| **ResNet-18 Mixed Precision (AMP FP16)** | *(chạy để điền)* | *(chạy để điền)* | | | |
+1. **`IndexError: invalid index of a 0-dim tensor` tại `loss.data[0]`:** PyTorch hiện đại trả tensor 0-chiều cho scalar loss; sửa thành `loss.item()`.
+2. **`Variable(images, volatile=True)` lỗi thời khi đánh giá:** `volatile=True` không còn tác dụng trong PyTorch 2.x khiến eval vẫn giữ đồ thị tính toán gây tốn VRAM; gỡ `Variable` và dùng `model.eval()` + `@torch.no_grad()`.
+3. **`scheduler.step(epoch)` đặt đầu vòng lặp epoch:** Bị deprecated và gây lỗi bỏ qua bước LR đầu trên PyTorch >= 1.1; chuyển `scheduler.step()` xuống cuối epoch sau `optimizer.step()`.
+4. **`(pred == labels.data).sum()` trả về GPU Tensor:** Khi ghi vào `CSVLogger` thành chuỗi `tensor(...)`; sửa bằng `.sum().item()`.
+5. **Gọi `.cuda()` cứng & `open(..., 'w')` không `newline=""`:** Chuyển sang `device = torch.device(...)` để không lỗi nếu test trên CPU và thêm `newline=""` cho CSV.
+6. **Rò rỉ tập Test & thiếu Early Stopping:** Repo gốc dùng toàn bộ 50.000 ảnh train và đánh giá `test_loader` ở **mỗi epoch** (không có tập validation). Đã sửa sang tách đúng 9.000 train / 1.000 val (`subset_seed=42`) với hai instance dataset riêng (val không dính aug/Cutout), thêm Early Stopping `patience=15` theo `val_acc`, và chỉ đánh giá `test_loader` **1 lần** ở cuối bằng checkpoint validation tốt nhất.
 
-#### Bảng C — ResNet-18 (32×32) Ablation Study (mỗi hàng chỉ đổi DUY NHẤT 1 yếu tố so với Baseline, FP32)
-| Cấu hình | Yếu tố thay đổi | Số tham số | Val Acc (%) | Test Acc (%) | Epoch dừng (3 seeds) |
-| :--- | :--- | :---: | :---: | :---: | :---: |
-| **Baseline** | SGD (lr=0.1, mom=0.9, wd=5e-4) + WarmupCosine + BN + Residual + Aug | 11,173,962 | *(chạy để điền)* | *(chạy để điền)* | |
-| **Ablation 1 — Optimizer** | Đổi sang **AdamW** (`lr=1e-3, wd=0.05`) | 11,173,962 | | | |
-| **Ablation 2 — LR Schedule** | Đổi sang **LR cố định** (`scheduler=none`) | 11,173,962 | | | |
-| **Ablation 3 — BatchNorm** | Tắt **BatchNorm** (`use_bn=False`) | 11,169,162 | | | |
-| **Ablation 4 — Residual** | Tắt **Residual Connection** (PlainNet-18) | 11,000,138 | | | |
-| **Ablation 5 — Augmentation** | Tắt **Data Augmentation** (`use_augmentation=False`) | 11,173,962 | | | |
-
-#### Bảng D — Quét 5 giá trị Learning Rate theo thang log (ResNet-18 SGD, chọn trên Validation)
-| Learning Rate | Best Val Accuracy (%) | Best Val Loss | Epoch dừng | Ghi chú |
-| :---: | :---: | :---: | :---: | :--- |
-| `0.001` | *(chạy để điền)* | | | |
-| `0.005` | | | | |
-| `0.02` | | | | |
-| `0.1` | | | | |
-| `0.5` | | | | |
-
-#### Bảng E — Accuracy từng lớp trên tập Test (ResNet-18 cấu hình tốt nhất)
-| Lớp | airplane | automobile | bird | cat | deer | dog | frog | horse | ship | truck |
-| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **Test Acc (%)** | | | | | | | | | | |
+### 4.2. Danh sách những chỗ paper không nói rõ (phải đối chiếu repo mới chắc chắn)
+1. **Che trước hay sau khi chuẩn hóa (`Normalize`), và giá trị điền là gì?**
+   - Paper nói gán pixel bị che về `0` (zero-masking), nhưng nếu gán `0` *trước* `Normalize` thì sau chuẩn hóa sẽ thành `-mean/std ≈ -1.99` (ô đen gắt).
+   - Đối chiếu `train.py` cho thấy `Cutout` đặt **sau** `ToTensor()` và `Normalize(...)`, tức `0.0` trong tensor đã chuẩn hóa tương ứng với **màu trung bình của toàn bộ tập dữ liệu** (xám nhạt trung tính), giữ phân phối kích hoạt có trung bình xấp xỉ 0.
+2. **Ô vuông có được phép tràn ra ngoài biên ảnh và xác suất áp dụng là bao nhiêu?**
+   - Paper giải thích ngắn gọn ở Section 3 rằng việc đặt tâm ở bất kỳ vị trí nào (cho phép ô vuông không hoàn toàn nằm trong ảnh) giúp tăng hiệu quả.
+   - Xem `util/cutout.py` thấy cụ thể: tâm `(x, y)` lấy ngẫu nhiên đều trên `[0, W) × [0, H)`, tọa độ hộp `y ± length//2` được `np.clip(..., 0, H/W)`, và **mọi ảnh train đều áp dụng Cutout với xác suất `p = 1.0`** (khác với Random Erasing mặc định `p = 0.5`).
+3. **Cách xử lý khi `length` là số lẻ:**
+   - Repo viết `y1 = clip(y - length // 2, 0, h)` và `y2 = clip(y + length // 2, 0, h)`, nên nếu `length` lẻ sẽ che cạnh `length - 1`. Với các kích thước chẵn của P9 (`8, 12, 16, 20`) thì hoàn toàn chính xác tuyệt đối.
+4. **Hằng số chuẩn hóa CIFAR-10 và chi tiết kiến trúc ResNet-18 / lịch LR:**
+   - Paper không ghi rõ bộ `(mean, std)` chính xác đến chữ số thập phân nào và hệ số giảm LR của `MultiStepLR`.
+   - Trong `train.py`: repo dùng `[125.3, 123.0, 113.9]/255` và `[63.0, 62.1, 66.7]/255` (bộ P2 dùng chuẩn `0.4914, 0.4822, 0.4465` / `0.2470, 0.2435, 0.2616`), lịch LR giảm tại `[60, 120, 160]` với **`gamma = 0.2`** (không phải 0.1), và ResNet-18 dùng stem Conv 3×3 stride 1 (chuẩn CIFAR, `11.17M` params) chứ không phải stem ImageNet 7×7 + MaxPool.
 
 ---
 
-### 3.5. Kết quả Inference (`inference.py`) & Phân tích lỗi
-- **Checkpoint sử dụng:** `outputs/checkpoints/p2_resnet18_baseline/best_model.pt` *(giữ lại checkpoint này để dùng trực tiếp cho P6 Pruning và P7 Quantization)*.
-- **Dữ liệu ngoài dùng để test:** ~20 ảnh tự chụp hoặc sưu tầm ngoài CIFAR-10 thuộc 10 lớp đối tượng (đưa vào một thư mục rồi chạy `python inference.py --input <folder>`).
-- **Thời gian suy luận trung bình:** `... ms/ảnh` (Batch = 1, đo sau 5 lượt warmup).
-- **Phân tích các ca dự đoán sai:** đối chiếu biểu đồ `outputs/figures/p2_resnet18_baseline/confusion_matrix.png`, `misclassified_samples.png` và kết quả trên ảnh ngoài (thường hay nhầm các cặp có hình dạng gần nhau khi bị thu nhỏ về 32×32 như `cat ↔ dog`, `deer ↔ horse`, `automobile ↔ truck`, hoặc ảnh ngoài có hậu cảnh phức tạp / tỷ lệ khung hình lệch chuẩn 1:1).
+## 5. Dự Đoán Trước Khi Chạy (Pre-Experiment Predictions)
 
-### 3.6. Lưu giữ Checkpoint ResNet-18 cho P6 và P7
-- Checkpoint tốt nhất của ResNet-18 Baseline được tự động lưu tại `outputs/checkpoints/p2_resnet18_baseline/best_model.pt` (kèm sẵn `config` bên trong file `.pt`).
-- Kiến trúc `ResNet18CIFAR` trong [`src/models.py`](src/models.py) giữ nguyên tên lớp chuẩn (`conv1`, `bn1`, `layer1..4`, `BasicBlock.conv1`, `BasicBlock.conv2`, `downsample`, `fc`) và tách riêng `relu1`/`relu2` để:
-  - **P6 (Pruning):** cắt chính xác kênh đầu ra của `conv1` bên trong mỗi `BasicBlock` mà không phá cấu trúc cộng residual.
-  - **P7 (Quantization):** chuyển đổi sang FP16 và static INT8 PTQ (`torch.ao.quantization`) không gặp lỗi tái sử dụng module ReLU.
+| Thí nghiệm | Dự đoán trước khi chạy | Lý do dự đoán |
+| --- | --- | --- |
+| **Author Repo vs Bản tự code (`L=16`)** | Chênh lệch Test Accuracy / Error nằm trong phạm vi `± std` giữa 3 seed | Cả hai dùng cùng ResNet-18 32×32, cùng 9.000 train / 1.000 val, cùng SGD Nesterov + MultiStepLR và cùng toán tử che `0.0` sau Normalize |
+| **Cutout (`L=16`) vs Không Cutout (`L=0`)** | Cutout `L=16` cải thiện khoảng `+0.8%` đến `+2.0%` Test Acc so với không Cutout trên tập con 10k | Tập train chỉ có 9.000 ảnh nên ResNet-18 (11.17M params) rất dễ học tủ vùng đặc trưng cục bộ; Cutout giúp regularization và tổng quát hóa tốt hơn |
+| **Ablation cạnh `0, 8, 12, 16, 20` px** | Tốt nhất tại **`L=12` hoặc `L=16`**; `L=8` cải thiện ít; `L=20` bắt đầu giảm nhẹ hoặc mất ổn định | `L=8` (6.25% diện tích) có thể chưa che đủ trọn một bộ phận đặc trưng; `L=20` (39.06%) xóa quá lớn trên ảnh 32×32 khi dữ liệu train ít |
+| **Inference ngoài CIFAR & ảnh che khuất** | Model Cutout giữ độ chính xác/độ tự tin cao hơn trên ảnh bị che khuất một phần; latency 2 model bằng nhau | Cutout không thay đổi kiến trúc lúc infer nên latency bằng nhau, nhưng buộc trọng số tận dụng đa vùng đặc trưng nên bền vững hơn trước vật cản |
 
 ---
 
-## 4. Trả Lời 5 Câu Hỏi Kiểm Tra P2
+## 6. Bảng Kết Quả Thực Nghiệm *(Điền sau khi chạy `python run_experiments.py --suite all` trên GPU)*
 
-### Câu 1: Vì sao CNN ít tham số hơn mà lại tốt hơn MLP trên ảnh? Weight sharing và local connectivity nghĩa là gì?
-- **Local connectivity (Kết nối cục bộ):** Trong MLP, mỗi nơ-ron tầng đầu phải nối với toàn bộ $32 \times 32 \times 3 = 3{,}072$ pixel (tốn gần 787K tham số chỉ riêng `fc1` cho 256 nơ-ron) và coi hai pixel kề nhau không khác gì hai pixel ở hai góc đối diện. Ngược lại, mỗi bộ lọc tích chập (kernel $3 \times 3$) chỉ nhìn vào một vùng lân cận cục bộ $3 \times 3$, tận dụng trực tiếp giả định rằng các pixel gần nhau trong ảnh có tương quan không gian chặt chẽ (cạnh, góc, vân bề mặt).
-- **Weight sharing (Chia sẻ trọng số):** Cùng một kernel $3 \times 3$ được trượt qua toàn bộ chiều rộng và chiều cao của ảnh. Thay vì học bộ trọng số riêng cho từng vị trí pixel, CNN chỉ dùng $3 \times 3 \times C_{\text{in}}$ tham số cho mỗi kênh đặc trưng để phát hiện cùng một mẫu hình (ví dụ cạnh dọc hay mắt mèo) bất kể nó xuất hiện ở đâu trong ảnh — tạo ra tính **đồng biến tịnh tiến (translation equivariance)**.
-- Nhờ hai tính chất này (inductive bias phù hợp với ảnh) kết hợp pooling tạo phân cấp đặc trưng từ thấp đến cao (cạnh $\rightarrow$ bộ phận $\rightarrow$ vật thể), CNN vừa tiết kiệm tham số mạnh mẽ vừa tổng quát hóa vượt trội MLP trên dữ liệu thị giác.
+### Bảng 1: Đối chiếu Paper vs Repo Tác Giả vs Bản Tự Code (ResNet-18, CIFAR-10)
 
-### Câu 2: `model.train()` và `model.eval()` khác nhau ở đâu với BatchNorm và Dropout?
-- **Với BatchNorm (`nn.BatchNorm2d`):**
-  - Ở chế độ **`model.train()`**: chuẩn hóa activation bằng **mean và variance tính trực tiếp trên mini-batch hiện tại**, đồng thời cập nhật trung bình trượt (`running_mean`, `running_var`) theo công thức momentum.
-  - Ở chế độ **`model.eval()`**: không tính thống kê trên batch đầu vào nữa mà sử dụng **`running_mean` và `running_var` cố định** đã tích lũy trong lúc train. Nếu quên bật `model.eval()` khi inference (đặc biệt với batch = 1), BatchNorm sẽ tính phương sai trên 1 mẫu duy nhất gây ra dự đoán sai lệch nghiêm trọng hoặc lỗi.
-- **Với Dropout (`nn.Dropout`):**
-  - Ở chế độ **`model.train()`**: ngẫu nhiên tắt (gán 0) các phần tử với xác suất $p$ và nhân các phần tử còn lại với $\frac{1}{1-p}$ (inverted dropout) để giữ nguyên kỳ vọng đầu ra.
-  - Ở chế độ **`model.eval()`**: **tắt hoàn toàn Dropout** (trở thành phép đồng nhất, giữ nguyên 100% nơ-ron) để kết quả suy luận ổn định, tất định và dùng toàn bộ năng lực của mạng.
+| Nguồn / Phiên bản | Dữ liệu & Số seed | Test Accuracy (%) ↑ | Test Error (%) ↓ | Val Acc (%) | Stopped Epochs |
+| --- | --- | ---: | ---: | ---: | --- |
+| **Paper (No Cutout)** | 50k full, 5 runs | 95.28 | 4.72 | — | 200 |
+| **Paper (Cutout L=16)** | 50k full, 5 runs | 96.01 | 3.99 | — | 200 |
+| **Author Repo (No Cutout)** | 10k P2 subset, 3 seeds | *(Điền từ p9_summary.md)* | | | |
+| **Author Repo (Cutout L=16)** | 10k P2 subset, 3 seeds | *(Điền từ p9_summary.md)* | | | |
+| **Self-Coded (No Cutout)** | 10k P2 subset, 3 seeds | *(Điền từ p9_summary.md)* | | | |
+| **Self-Coded (Cutout L=16)** | 10k P2 subset, 3 seeds | *(Điền từ p9_summary.md)* | | | |
 
-### Câu 3: Bỏ residual connection thì ResNet-18 gặp vấn đề gì khi train?
-- Khi bỏ skip connection (`out = F(x)` thay vì `out = F(x) + x`), ResNet-18 biến thành mạng thẳng **PlainNet-18**. Mạng gặp **vấn đề suy giảm hiệu năng (Degradation Problem)** như trong bài báo He et al. (2015): không chỉ độ chính xác trên tập Validation/Test giảm mà ngay cả **Training Loss cũng khó giảm và hội tụ chậm hơn**.
-- Nguyên nhân cốt lõi:
-  1. **Suy giảm dòng chảy gradient (Vanishing / attenuated gradients):** Trong ResNet, đạo hàm theo $x$ có dạng $\frac{\partial \mathcal{L}}{\partial x} = \frac{\partial \mathcal{L}}{\partial y}\left(1 + \frac{\partial F(x)}{\partial x}\right)$ — số hạng $+1$ đóng vai trò "đường cao tốc" truyền gradient trực tiếp về các lớp nông. Bỏ đường tắt làm gradient phải nhân qua chuỗi nhiều phép tích chập liên tiếp nên dễ suy yếu.
-  2. **Khó học ánh xạ đồng nhất (Identity mapping):** Với mạng sâu không có đường tắt, nhiều tầng phi tuyến nối tiếp rất khó xấp xỉ hàm đồng nhất khi tầng sâu chưa cần biến đổi mạnh.
-  3. **Bề mặt hàm mất mát (Loss landscape) gồ ghề hơn:** Nghiên cứu trực quan hóa loss landscape (Li et al., 2018) chỉ ra skip connection giúp bề mặt hàm loss mượt hơn nhiều, giúp SGD hội tụ ổn định hơn.
+### Bảng 2: Ablation Kích Thước Ô Vuông Cutout (Bản Tự Code, 3 Seeds)
 
-### Câu 4: Mixed precision làm gì, và vì sao dùng float16 thì cần `GradScaler`?
-- **Mixed precision (`torch.autocast`):** Tự động giữ các trọng số chính (master weights) và các phép toán nhạy cảm số học (như Softmax, Cross-Entropy, BatchNorm, phép cộng cập nhật trọng số) ở **FP32**, trong khi chạy các phép nhân ma trận và tích chập nặng tính toán (`Conv2d`, `Linear`) ở **FP16**. Nhờ đó giảm gần một nửa dung lượng bộ nhớ activation (VRAM) và tăng tốc đáng kể trên GPU có Tensor Core (như NVIDIA T4).
-- **Vì sao FP16 cần `GradScaler`?** Dải biểu diễn của **FP16** rất hẹp (số dương bình thường nhỏ nhất chỉ khoảng $6.1 \times 10^{-5}$, và dưới $5.96 \times 10^{-8}$ sẽ bị làm tròn thành đúng **0** — hiện tượng **underflow**). Trong quá trình lan truyền ngược, rất nhiều gradient có biên độ nhỏ hơn ngưỡng này sẽ biến thành 0, khiến trọng số không được cập nhật.
-- **`GradScaler` giải quyết bằng cách:**
-  1. Nhân `loss` với một hệ số khuếch đại lớn $S$ (ví dụ $2^{16}$) trước khi gọi `backward()`, đẩy các gradient nhỏ lên vùng biểu diễn an toàn của FP16.
-  2. Trước khi cập nhật trọng số (`scaler.step(optimizer)`), tự động chia lại gradient cho $S$ (`unscale`) ở độ chính xác FP32.
-  3. Nếu phát hiện `Inf`/`NaN` (overflow do $S$ quá lớn), bỏ qua bước cập nhật đó và tự giảm $S$; nếu nhiều bước liên tiếp ổn định thì tự tăng $S$ trở lại.
-
-### Câu 5: Chênh lệch giữa hai cấu hình nhỏ hơn std thì kết luận được gì?
-- Khi $|\mu_A - \mu_B| < \sigma$ (chênh lệch giữa trung bình hai cấu hình nhỏ hơn độ lệch chuẩn giữa các seed), ta **KHÔNG thể kết luận** cấu hình nào thực sự tốt hơn cấu hình kia — sự khác biệt quan sát được **không có ý nghĩa thống kê** và hoàn toàn nằm trong phạm vi nhiễu ngẫu nhiên do khởi tạo trọng số, thứ tự xáo trộn batch hay augmentation ngẫu nhiên.
-- Trong báo cáo khoa học, trường hợp này cần kết luận hai cấu hình cho **hiệu năng tương đương nhau trong mức nhiễu thí nghiệm** (và nếu muốn phân biệt nhỏ hơn nữa thì phải tăng số seed hoặc ưu tiên cấu hình đơn giản/nhanh/ít tài nguyên hơn).
+| Cạnh ô vuông (px) | Diện tích che tối đa | Val Acc (%) | Test Accuracy (%) ↑ | Test Error (%) ↓ | Stopped Epochs |
+| ---: | ---: | ---: | ---: | ---: | --- |
+| **0 (No Cutout)** | 0.00% | *(Điền sau chạy)* | | | |
+| **8** | 6.25% | *(Điền sau chạy)* | | | |
+| **12** | 14.06% | *(Điền sau chạy)* | | | |
+| **16** | 25.00% | *(Điền sau chạy)* | | | |
+| **20** | 39.06% | *(Điền sau chạy)* | | | |
 
 ---
 
-## 5. Những Điều Còn Chưa Hiểu / Ghi Chú Mở Rộng
-*(Cập nhật sau khi tự chạy toàn bộ thí nghiệm trên Kaggle/GPU và phân tích biểu đồ thực tế.)*
+## 7. Trả Lời 4 Câu Hỏi Kiểm Tra P9
+
+### Câu 1: Cutout giống và khác Dropout ở điểm nào?
+- **Giống nhau:** Cả hai đều là kỹ thuật regularization hoạt động bằng cách **ngẫu nhiên làm mất (zero-out) thông tin** trong quá trình train nhằm ngăn mạng phụ thuộc quá mức vào một số ít đặc trưng (ngăn co-adaptation), và đều **tắt hoàn toàn lúc inference**.
+- **Khác nhau:**
+  1. **Vị trí áp dụng:** Dropout thường đặt ở các tầng ẩn/FC (hoặc SpatialDropout ở feature map); Cutout áp dụng trực tiếp lên **ảnh đầu vào** ở tầng dữ liệu.
+  2. **Cấu trúc vùng bị xóa:** Dropout bỏ các đơn vị **rời rạc, độc lập** nhau. Với dữ liệu ảnh có tương quan không gian rất cao giữa các pixel kề nhau, nếu bỏ pixel rời rạc thì mạng dễ dàng nội suy lại từ pixel lân cận; Cutout xóa cả một **khối vuông liên tục**, buộc CNN phải tìm bằng chứng ở vùng ảnh khác hoàn toàn.
+  3. **Hệ số tỷ lệ kích hoạt:** Dropout phải nhân scale $\frac{1}{1-p}$ (inverted dropout) để giữ kỳ vọng giá trị không đổi; Cutout gán `0.0` trong không gian đã chuẩn hóa 0-mean nên không scale lại cường độ phần còn lại.
+
+### Câu 2: Vì sao paper cho phép ô vuông tràn ra ngoài biên ảnh?
+1. **Tránh thiên vị phân phối vị trí (center bias):** Nếu ép ô vuông nằm trọn bên trong ảnh `[L/2, W - L/2]`, các pixel ở vùng trung tâm ảnh sẽ bị che với xác suất cao hơn nhiều so với các pixel ở rìa ảnh. Cho phép tâm rơi tự do trên toàn lưới `[0, W) × [0, H)` và clip ở biên giúp xác suất che tại các vùng đồng đều hơn.
+2. **Không bắt buộc mọi ảnh đều mất trọn `L×L` diện tích:** Khi ô vuông tràn biên, một phần ảnh vẫn giữ được phần lớn đối tượng (chỉ bị khuyết góc hoặc cạnh), tạo sự đa dạng về mức độ che khuất trong tập train.
+
+### Câu 3: Mức cải thiện trên tập con nhỏ lớn hơn hay nhỏ hơn trên dữ liệu đầy đủ, vì sao?
+- Trong paper trên CIFAR-10 đầy đủ (`50.000` train), test error giảm từ `4.72%` xuống `3.99%` (giảm `0.73%` tuyệt đối, tương đương giảm ~15.5% lỗi tương đối).
+- Trên tập con `9.000` ảnh train:
+  - **Về mặt lý thuyết regularization:** Tập con nhỏ khiến mô hình dễ overfit mạnh vào tập train hơn nên Cutout có nhiều dư địa để giảm overfit hơn (mức cải thiện tuyệt đối tính bằng % thường **lớn hơn hoặc ngang** nếu mô hình học đủ lâu qua các mốc giảm LR).
+  - **Tuy nhiên xét điều kiện thực nghiệm tập con + Early Stopping (`patience=15`):** Nếu validation curve dao động sớm trước các mốc giảm LR (`epoch 60, 120`), Early Stopping có thể dừng sớm khi Cutout chưa kịp tận dụng hết giai đoạn tinh chỉnh LR thấp, hoặc phương sai giữa các seed lớn hơn trên 1.000 ảnh validation làm chênh lệch trung bình kém ổn định hơn so với trên 50.000 ảnh. Cần đối chiếu trực tiếp số đo thực nghiệm ở Bảng 1 để kết luận trên tập con này.
+
+### Câu 4: Kích thước ô vuông tốt nhất phụ thuộc vào điều gì?
+1. **Độ phân giải ảnh & tỷ lệ kích thước vật thể:** Ảnh 32×32 có vật thể chiếm phần lớn khung hình (CIFAR-10) hợp `L=16`; nếu vật thể nhỏ hơn nhiều hoặc ảnh mật độ cao nhiều chi tiết (như số nhà SVHN), ô vuông quá lớn có thể che mất hoàn toàn chữ số mục tiêu khiến nhãn thành vô nghĩa.
+2. **Số lượng mẫu & độ đa dạng lớp (vd CIFAR-10 vs CIFAR-100):** CIFAR-100 chỉ có 500 ảnh/lớp (50 ảnh/lớp nếu lấy 10%), nhiều lớp giống nhau nên trong paper CIFAR-100 dùng ô vuông nhỏ hơn (`L=8` thay vì `L=16`) để không xóa mất đặc trưng phân biệt tinh tế.
+3. **Số lượng ô vuông (`n_holes`) và các phép augmentation khác:** Tăng `n_holes` hoặc kết hợp với RandomCrop mạnh đòi hỏi giảm `L` để tổng diện tích bị che không phá hủy quá nhiều thông tin ảnh.

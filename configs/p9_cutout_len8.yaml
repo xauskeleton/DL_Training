@@ -1,6 +1,5 @@
-# Thí nghiệm mục 3 (P2): Mixed Precision (torch.autocast + GradScaler) trên ResNet-18
-# Chỉ dùng để so sánh thời gian/epoch, Peak VRAM và accuracy với bản FP32 (default.yaml).
-project_name: "p2_resnet18_amp"
+# P9 Ablation Cutout cạnh 8 pixel (chiếm tối đa 6.25% diện tích ảnh 32x32)
+project_name: "p9_cutout_len8"
 
 data:
   data_dir: "./data/raw"
@@ -10,6 +9,8 @@ data:
   batch_size: 128
   num_classes: 10
   use_augmentation: true
+  cutout_length: 8
+  cutout_holes: 1
   num_workers: 0
 
 model:
@@ -19,21 +20,21 @@ model:
 
 train:
   seeds: [42, 43, 44]
-  epochs: 100
-  patience: 10
-  use_amp: true              # Bật Mixed Precision (float16 + GradScaler trên CUDA)
+  epochs: 200
+  patience: 15
+  use_amp: false
 
   optimizer:
     name: "sgd"
     lr: 0.1
     momentum: 0.9
     weight_decay: 0.0005
-    nesterov: false
+    nesterov: true
 
   scheduler:
-    name: "warmup_cosine"
-    warmup_epochs: 5
-    min_lr: 0.00001
+    name: "multistep"
+    milestones: [60, 120, 160]
+    gamma: 0.2
 
 output:
   checkpoint_dir: "./outputs/checkpoints"

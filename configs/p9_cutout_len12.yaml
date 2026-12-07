@@ -1,5 +1,5 @@
-# Thí nghiệm mục 2 (P2): MLP từ P1 (3072 -> 256 -> 128 -> 10, ~821K tham số) trên tập con CIFAR-10
-project_name: "p2_mlp"
+# P9 Ablation Cutout cạnh 12 pixel (chiếm tối đa 14.06% diện tích ảnh 32x32)
+project_name: "p9_cutout_len12"
 
 data:
   data_dir: "./data/raw"
@@ -9,28 +9,32 @@ data:
   batch_size: 128
   num_classes: 10
   use_augmentation: true
+  cutout_length: 12
+  cutout_holes: 1
   num_workers: 0
 
 model:
-  name: "mlp"
-  in_features: 3072
-  hidden_1: 256
-  hidden_2: 128
-  init_mode: "default"
+  name: "resnet18"
+  use_bn: true
+  use_residual: true
 
 train:
   seeds: [42, 43, 44]
-  epochs: 50                 # Hyperparams gợi ý P2: Adam lr 1e-3, tối đa 50 epoch
-  patience: 10
+  epochs: 200
+  patience: 15
   use_amp: false
 
   optimizer:
-    name: "adam"
-    lr: 0.001
-    weight_decay: 0.0
+    name: "sgd"
+    lr: 0.1
+    momentum: 0.9
+    weight_decay: 0.0005
+    nesterov: true
 
   scheduler:
-    name: "none"
+    name: "multistep"
+    milestones: [60, 120, 160]
+    gamma: 0.2
 
 output:
   checkpoint_dir: "./outputs/checkpoints"

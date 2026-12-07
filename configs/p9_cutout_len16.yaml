@@ -1,5 +1,5 @@
-# Ablation 4.1 (P2): Đổi DUY NHẤT Optimizer từ SGD+momentum sang AdamW (lr=1e-3, wd=0.05)
-project_name: "p2_ablation_adamw"
+# P9 Cutout cạnh 16 pixel (chuẩn paper DeVries & Taylor 2017 cho CIFAR-10, 25.0% diện tích)
+project_name: "p9_cutout_len16"
 
 data:
   data_dir: "./data/raw"
@@ -9,6 +9,8 @@ data:
   batch_size: 128
   num_classes: 10
   use_augmentation: true
+  cutout_length: 16
+  cutout_holes: 1
   num_workers: 0
 
 model:
@@ -18,19 +20,21 @@ model:
 
 train:
   seeds: [42, 43, 44]
-  epochs: 100
-  patience: 10
+  epochs: 200
+  patience: 15
   use_amp: false
 
   optimizer:
-    name: "adamw"            # Thay đổi duy nhất so với Baseline
-    lr: 0.001
-    weight_decay: 0.05
+    name: "sgd"
+    lr: 0.1
+    momentum: 0.9
+    weight_decay: 0.0005
+    nesterov: true
 
   scheduler:
-    name: "warmup_cosine"
-    warmup_epochs: 5
-    min_lr: 0.00001
+    name: "multistep"
+    milestones: [60, 120, 160]
+    gamma: 0.2
 
 output:
   checkpoint_dir: "./outputs/checkpoints"

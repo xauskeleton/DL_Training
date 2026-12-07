@@ -7,6 +7,8 @@ import torch
 from torch.utils.data import DataLoader, Dataset, Subset
 from torchvision import datasets, transforms
 
+from src.cutout import PaperCutout
+
 # 10 lớp chuẩn của bộ dữ liệu CIFAR-10
 CIFAR10_CLASSES: Tuple[str, ...] = (
     "airplane",
@@ -26,11 +28,16 @@ CIFAR10_MEAN: Tuple[float, float, float] = (0.4914, 0.4822, 0.4465)
 CIFAR10_STD: Tuple[float, float, float] = (0.2470, 0.2435, 0.2616)
 
 
-def get_cifar10_transforms(use_augmentation: bool = True) -> Tuple[transforms.Compose, transforms.Compose]:
+def get_cifar10_transforms(
+    use_augmentation: bool = True,
+    cutout_length: int = 0,
+    cutout_holes: int = 1,
+) -> Tuple[transforms.Compose, transforms.Compose]:
     """
     Pipeline tiền xử lý chuẩn cho CIFAR-10 (3x32x32) (giữ lại để tham chiếu & dùng cho ảnh lẻ):
-    - Tập Train: RandomCrop(32, padding=4) + RandomHorizontalFlip(p=0.5) + ToTensor + Normalize.
-    - Tập Val & Test: chỉ ToTensor + Normalize (không bao giờ augment).
+    - Tập Train: RandomCrop(32, padding=4) + RandomHorizontalFlip(p=0.5) + ToTensor + Normalize
+      + PaperCutout(length, n_holes) (chỉ áp dụng khi cutout_length > 0, sau bước Normalize).
+    - Tập Val & Test: chỉ ToTensor + Normalize (không bao giờ augment hay Cutout).
     """
     train_ops = []
     if use_augmentation:
@@ -46,6 +53,8 @@ def get_cifar10_transforms(use_augmentation: bool = True) -> Tuple[transforms.Co
             transforms.Normalize(CIFAR10_MEAN, CIFAR10_STD),
         ]
     )
+    if cutout_length > 0 and cutout_holes > 0:
+        train_ops.append(PaperCutout(length=cutout_length, n_holes=cutout_holes))
 
     eval_ops = [
         transforms.ToTensor(),
@@ -196,6 +205,8 @@ def get_dataloaders(
     subset_seed: int = 42,
     use_augmentation: bool = True,
     num_workers: int = 0,
+    cutout_length: int = 0,
+    cutout_holes: int = 1,
 ) -> Tuple[DataLoader, DataLoader, DataLoader]:
     """
     Tạo bộ 3 DataLoader tốc độ cao (train_loader, val_loader, test_loader) cho P2 — CIFAR-10 subset:
@@ -251,8 +262,10 @@ def get_dataloaders(
         generator=loader_generator,
         worker_init_fn=worker_fn,
     )
-    # Gắn cờ để engine tự động bật/tắt GPU augmentation cho tập Train
+    # Gắn cờ để engine tự động bật/tắt GPU augmentation và Cutout cho tập Train
     train_loader.use_augmentation = bool(use_augmentation)
+    train_loader.cutout_length = int(cutout_length)
+    train_loader.cutout_holes = int(cutout_holes)
 
     # Val & Test đã là tensor trong RAM nên luôn dùng num_workers=0 (không tốn tiến trình phụ)
     val_loader = DataLoader(

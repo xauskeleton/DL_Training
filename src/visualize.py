@@ -292,3 +292,226 @@ def plot_ablation_comparison(
     plt.tight_layout()
     plt.savefig(save_path, dpi=150)
     plt.close(fig)
+
+
+def plot_cutout_comparison_16(
+    author_images: torch.Tensor,
+    self_images: torch.Tensor,
+    labels: Sequence[int],
+    class_names: Sequence[str],
+    save_path: str = "outputs/figures/p9_cutout_visual_check_16.png",
+    author_mean: Tuple[float, float, float] = (125.3 / 255.0, 123.0 / 255.0, 113.9 / 255.0),
+    author_std: Tuple[float, float, float] = (63.0 / 255.0, 62.1 / 255.0, 66.7 / 255.0),
+    self_mean: Tuple[float, float, float] = (0.4914, 0.4822, 0.4465),
+    self_std: Tuple[float, float, float] = (0.2470, 0.2435, 0.2616),
+    length: int = 16,
+    title: Optional[str] = None,
+) -> None:
+    """
+    Kiểm tra trực quan 16 ảnh sau Cutout giữa bản Repo Tác giả và bản Tự Code:
+    - Vẽ 2 lưới 4x4 đặt cạnh nhau (4 hàng x 8 cột): 4 cột trái là bản Repo Tác giả,
+      4 cột phải là bản Tự Code trên cùng 16 ảnh gốc.
+    - Mỗi ảnh được giải chuẩn hóa theo đúng (mean, std) của phiên bản tương ứng để màu
+      hiển thị chuẩn xác (vùng bị che 0.0 sau Normalize hiển thị đúng sắc xám trung bình).
+    """
+    _ensure_parent_dir(save_path)
+    n = min(16, int(author_images.size(0)), int(self_images.size(0)), len(labels))
+    rows, half_cols = 4, 4
+
+    fig, axes = plt.subplots(rows, half_cols * 2, figsize=(15.5, 8.5))
+    for idx in range(rows * half_cols):
+        r = idx // half_cols
+        c = idx % half_cols
+        ax_author = axes[r, c]
+        ax_self = axes[r, c + half_cols]
+
+        if idx < n:
+            cls_idx = int(labels[idx])
+            cls_name = class_names[cls_idx] if cls_idx < len(class_names) else str(cls_idx)
+
+            author_np = denormalize_image(author_images[idx], mean=author_mean, std=author_std)
+            self_np = denormalize_image(self_images[idx], mean=self_mean, std=self_std)
+
+            ax_author.imshow(author_np)
+            ax_author.set_title(f"#{idx + 1:02d} {cls_name} [Repo]", fontsize=8.5)
+            ax_self.imshow(self_np)
+            ax_self.set_title(f"#{idx + 1:02d} {cls_name} [Self]", fontsize=8.5)
+
+        ax_author.axis("off")
+        ax_self.axis("off")
+
+    fig.text(0.26, 0.94, f"Official Repo Cutout (L={length})", ha="center", fontsize=11, fontweight="bold")
+    fig.text(0.75, 0.94, f"Self-Coded Cutout (L={length})", ha="center", fontsize=11, fontweight="bold")
+    fig.suptitle(
+        title or f"Visual Check: 16 CIFAR-10 Images After Cutout (Author Repo vs Self-Coded, L={length})",
+        fontsize=13,
+        y=0.985,
+    )
+    plt.tight_layout(rect=[0, 0, 1, 0.92])
+    plt.savefig(save_path, dpi=150)
+    plt.close(fig)
+
+
+def plot_cutout_lengths_demo(
+    images: torch.Tensor,
+    labels: Sequence[int],
+    class_names: Sequence[str],
+    lengths: Sequence[int] = (0, 8, 12, 16, 20),
+    save_path: str = "outputs/figures/p9_cutout_lengths_demo.png",
+    mean: Tuple[float, float, float] = (0.4914, 0.4822, 0.4465),
+    std: Tuple[float, float, float] = (0.2470, 0.2435, 0.2616),
+) -> None:
+    """
+    Minh họa trực quan ảnh hưởng của kích thước ô vuông Cutout (0, 8, 12, 16, 20 px)
+    trên cùng 4 ảnh đại diện để thấy tỷ lệ diện tích bị che trên ảnh 32x32.
+    """
+    from src.cutout import PaperCutout
+
+    _ensure_parent_dir(save_path)
+    n_imgs = min(4, int(images.size(0)), len(labels))
+    n_cols = len(lengths)
+
+    fig, axes = plt.subplots(n_imgs, n_cols, figsize=(n_cols * 2.5, n_imgs * 2.5))
+    if n_imgs == 1:
+        axes = np.expand_dims(axes, axis=0)
+
+    h, w = int(images.shape[2]), int(images.shape[3])
+    for r in range(n_imgs):
+        cls_idx = int(labels[r])
+        cls_name = class_names[cls_idx] if cls_idx < len(class_names) else str(cls_idx)
+        center = (h // 2 - 2 + r, w // 2 - 2 + r)
+
+        for c, length in enumerate(lengths):
+            ax = axes[r, c]
+            cutout = PaperCutout(length=int(length), n_holes=1)
+            img_out = cutout(images[r], centers=[center]) if length > 0 else images[r]
+            img_np = denormalize_image(img_out, mean=mean, std=std)
+            ax.imshow(img_np)
+            if r == 0:
+                area_pct = min(100.0, (int(length) * int(length)) / float(h * w) * 100.0)
+                ax.set_title(f"L={length}px ({area_pct:.1f}%)", fontsize=9.5)
+            if c == 0:
+                ax.set_ylabel(cls_name, fontsize=9.5, rotation=90)
+            ax.set_xticks([])
+            ax.set_yticks([])
+
+    fig.suptitle("Cutout Square Length Comparison on 32×32 CIFAR-10 Images", fontsize=12)
+    plt.tight_layout()
+    plt.savefig(save_path, dpi=150)
+    plt.close(fig)
+
+
+def plot_p9_impl_comparison(
+    rows: Sequence[Dict[str, Any]],
+    save_path: str = "outputs/figures/p9_impl_comparison.png",
+    title: str = "Author Repo vs Self-Coded ResNet-18 on CIFAR-10 Subset (3 Seeds)",
+) -> None:
+    """Vẽ biểu đồ cột kép (Test Accuracy % và Test Error %) kèm thanh std qua 3 seed."""
+    if not rows:
+        return
+    _ensure_parent_dir(save_path)
+
+    labels = [r["label"] for r in rows]
+    acc_means = [float(r["test_acc_mean"]) for r in rows]
+    acc_stds = [float(r["test_acc_std"]) for r in rows]
+    err_means = [float(r["test_err_mean"]) for r in rows]
+    err_stds = [float(r["test_err_std"]) for r in rows]
+
+    x = np.arange(len(labels))
+    colors = ["slategray", "tab:blue", "darkorange", "tab:green"][: len(labels)]
+
+    fig, axes = plt.subplots(1, 2, figsize=(13, 5))
+
+    bars0 = axes[0].bar(x, acc_means, yerr=acc_stds, capsize=5, color=colors, edgecolor="black", alpha=0.88)
+    for bar, m, s in zip(bars0, acc_means, acc_stds):
+        axes[0].text(
+            bar.get_x() + bar.get_width() / 2.0,
+            m + s + 0.3,
+            f"{m:.2f}±{s:.2f}%",
+            ha="center",
+            va="bottom",
+            fontsize=8.5,
+        )
+    axes[0].set_xticks(x)
+    axes[0].set_xticklabels(labels, rotation=15, ha="right")
+    axes[0].set_ylabel("Test Accuracy (%) ↑")
+    axes[0].set_title("Test Accuracy (mean ± std)")
+    min_acc = min(acc_means) - max(acc_stds) - 3.0
+    axes[0].set_ylim(max(0.0, min_acc), min(100.0, max(acc_means) + max(acc_stds) + 3.0))
+    axes[0].grid(axis="y", linestyle="--", alpha=0.45)
+
+    bars1 = axes[1].bar(x, err_means, yerr=err_stds, capsize=5, color=colors, edgecolor="black", alpha=0.88)
+    for bar, m, s in zip(bars1, err_means, err_stds):
+        axes[1].text(
+            bar.get_x() + bar.get_width() / 2.0,
+            m + s + 0.3,
+            f"{m:.2f}±{s:.2f}%",
+            ha="center",
+            va="bottom",
+            fontsize=8.5,
+        )
+    axes[1].set_xticks(x)
+    axes[1].set_xticklabels(labels, rotation=15, ha="right")
+    axes[1].set_ylabel("Test Error (%) ↓")
+    axes[1].set_title("Test Error (mean ± std)")
+    axes[1].set_ylim(0.0, max(err_means) + max(err_stds) + 3.5)
+    axes[1].grid(axis="y", linestyle="--", alpha=0.45)
+
+    fig.suptitle(title, fontsize=12.5)
+    plt.tight_layout()
+    plt.savefig(save_path, dpi=150)
+    plt.close(fig)
+
+
+def plot_p9_length_ablation(
+    lengths: Sequence[int],
+    acc_means: Sequence[float],
+    acc_stds: Sequence[float],
+    err_means: Sequence[float],
+    err_stds: Sequence[float],
+    save_path: str = "outputs/figures/p9_ablation_length.png",
+    title: str = "Cutout Square Length Ablation (ResNet-18, CIFAR-10 Subset, 3 Seeds)",
+) -> None:
+    """Vẽ biểu đồ Ablation theo cạnh ô vuông Cutout (0, 8, 12, 16, 20 px) kèm ±1 std."""
+    if not lengths:
+        return
+    _ensure_parent_dir(save_path)
+
+    x = np.asarray(lengths, dtype=np.float64)
+    am = np.asarray(acc_means, dtype=np.float64)
+    asd = np.asarray(acc_stds, dtype=np.float64)
+    em = np.asarray(err_means, dtype=np.float64)
+    esd = np.asarray(err_stds, dtype=np.float64)
+
+    best_idx = int(np.argmax(am))
+
+    fig, axes = plt.subplots(1, 2, figsize=(12.5, 4.8))
+
+    axes[0].errorbar(x, am, yerr=asd, marker="o", linewidth=2, capsize=5, color="tab:blue", label="Test Accuracy")
+    axes[0].fill_between(x, am - asd, am + asd, color="tab:blue", alpha=0.15)
+    axes[0].scatter([x[best_idx]], [am[best_idx]], color="tab:green", s=110, zorder=5, label=f"Best: L={int(x[best_idx])}px")
+    for xi, m, s in zip(x, am, asd):
+        axes[0].annotate(f"{m:.2f}%", (xi, m + s), textcoords="offset points", xytext=(0, 6), ha="center", fontsize=8.5)
+    axes[0].set_xticks(x)
+    axes[0].set_xlabel("Cutout Length (pixels)")
+    axes[0].set_ylabel("Test Accuracy (%) ↑")
+    axes[0].set_title("Test Accuracy vs Cutout Length")
+    axes[0].legend()
+    axes[0].grid(True, linestyle="--", alpha=0.45)
+
+    axes[1].errorbar(x, em, yerr=esd, marker="s", linewidth=2, capsize=5, color="tab:red", label="Test Error")
+    axes[1].fill_between(x, em - esd, em + esd, color="tab:red", alpha=0.15)
+    axes[1].scatter([x[best_idx]], [em[best_idx]], color="tab:green", s=110, zorder=5, label=f"Best: L={int(x[best_idx])}px")
+    for xi, m, s in zip(x, em, esd):
+        axes[1].annotate(f"{m:.2f}%", (xi, m + s), textcoords="offset points", xytext=(0, 6), ha="center", fontsize=8.5)
+    axes[1].set_xticks(x)
+    axes[1].set_xlabel("Cutout Length (pixels)")
+    axes[1].set_ylabel("Test Error (%) ↓")
+    axes[1].set_title("Test Error vs Cutout Length")
+    axes[1].legend()
+    axes[1].grid(True, linestyle="--", alpha=0.45)
+
+    fig.suptitle(title, fontsize=12.5)
+    plt.tight_layout()
+    plt.savefig(save_path, dpi=150)
+    plt.close(fig)
