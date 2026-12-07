@@ -22,7 +22,7 @@ import numpy as np
 import torch
 import torch.nn as nn
 from torch.optim.lr_scheduler import MultiStepLR
-from torch.utils.data import DataLoader, Subset
+from torch.utils.data import DataLoader, Subset, TensorDataset
 from torchvision import datasets, transforms
 
 # Đảm bảo import được cả khi chạy `python train.py` trong author_repo/ lẫn `python author_repo/train.py` ở root
@@ -124,7 +124,7 @@ def parse_args():
         "--subset_seed",
         type=int,
         default=42,
-        help="Seed cố định tập con stratified khớp 100% với P2",
+        help="Seed cố định tập con stratified khớp hoàn toàn với P2",
     )
     parser.add_argument(
         "--patience",
@@ -166,6 +166,22 @@ def _seed_worker(worker_id: int) -> None:
     worker_seed = torch.initial_seed() % (2**32)
     np.random.seed(worker_seed)
     random.seed(worker_seed)
+
+
+def _build_eval_tensor_dataset(
+    images_np: np.ndarray,
+    targets_seq,
+    mean: List[float],
+    std: List[float],
+) -> TensorDataset:
+    """Chuyển ảnh (N, 32, 32, 3) uint8 sang Tensor đã Normalize trong RAM cho Val/Test."""
+    imgs = torch.from_numpy(np.ascontiguousarray(images_np)).permute(0, 3, 1, 2).float()
+    imgs.div_(255.0)
+    mean_t = torch.tensor(mean, dtype=torch.float32).view(1, 3, 1, 1)
+    std_t = torch.tensor(std, dtype=torch.float32).view(1, 3, 1, 1)
+    imgs.sub_(mean_t).div_(std_t)
+    targets_t = torch.tensor(targets_seq, dtype=torch.long)
+    return TensorDataset(imgs.contiguous(), targets_t)
 
 
 def create_stratified_subset_indices(
@@ -257,10 +273,9 @@ def main() -> Dict[str, object]:
     os.makedirs(args.data_dir, exist_ok=True)
 
     # Chuẩn hóa đúng theo repo tác giả uoguelph-mlrg/Cutout (mean/std CIFAR)
-    normalize = transforms.Normalize(
-        mean=[x / 255.0 for x in [125.3, 123.0, 113.9]],
-        std=[x / 255.0 for x in [63.0, 62.1, 66.7]],
-    )
+    author_mean = [x / 255.0 for x in [125.3, 123.0, 113.9]]
+    author_std = [x / 255.0 for x in [63.0, 62.1, 66.7]]
+    normalize = transforms.Normalize(mean=author_mean, std=author_std)
 
     train_transform = transforms.Compose([])
     if args.data_augmentation:
@@ -273,8 +288,6 @@ def main() -> Dict[str, object]:
             Cutout(n_holes=args.n_holes, length=args.length)
         )
 
-    test_transform = transforms.Compose([transforms.ToTensor(), normalize])
-
     if args.dataset == "cifar10":
         num_classes = 10
         dataset_cls = datasets.CIFAR10
@@ -282,16 +295,11 @@ def main() -> Dict[str, object]:
         num_classes = 100
         dataset_cls = datasets.CIFAR100
 
-    # Tạo 2 instance cho tập train gốc để tập Validation tuyệt đối không bị dính Augmentation/Cutout
+    # Tập train giữ nguyên pipeline PIL + Cutout của repo tác giả; Val & Test nạp thẳng Tensor đã Normalize
     raw_train_aug = dataset_cls(
         root=args.data_dir, train=True, transform=train_transform, download=True
     )
-    raw_train_eval = dataset_cls(
-        root=args.data_dir, train=True, transform=test_transform, download=False
-    )
-    test_dataset = dataset_cls(
-        root=args.data_dir, train=False, transform=test_transform, download=True
-    )
+    raw_test = dataset_cls(root=args.data_dir, train=False, download=True)
 
     train_indices, val_indices = create_stratified_subset_indices(
         targets=raw_train_aug.targets,
@@ -301,8 +309,20 @@ def main() -> Dict[str, object]:
         num_classes=num_classes,
     )
 
+    raw_train_targets = np.asarray(raw_train_aug.targets)
     train_dataset = Subset(raw_train_aug, train_indices)
-    val_dataset = Subset(raw_train_eval, val_indices)
+    val_dataset = _build_eval_tensor_dataset(
+        raw_train_aug.data[val_indices],
+        raw_train_targets[val_indices],
+        author_mean,
+        author_std,
+    )
+    test_dataset = _build_eval_tensor_dataset(
+        raw_test.data,
+        raw_test.targets,
+        author_mean,
+        author_std,
+    )
 
     loader_gen = torch.Generator().manual_seed(args.seed)
     worker_fn = _seed_worker if args.num_workers > 0 else None
@@ -313,6 +333,7 @@ def main() -> Dict[str, object]:
         shuffle=True,
         pin_memory=use_cuda,
         num_workers=args.num_workers,
+        persistent_workers=(args.num_workers > 0),
         generator=loader_gen,
         worker_init_fn=worker_fn,
     )
@@ -321,14 +342,14 @@ def main() -> Dict[str, object]:
         batch_size=args.batch_size,
         shuffle=False,
         pin_memory=use_cuda,
-        num_workers=args.num_workers,
+        num_workers=0,
     )
     test_loader = DataLoader(
         dataset=test_dataset,
         batch_size=args.batch_size,
         shuffle=False,
         pin_memory=use_cuda,
-        num_workers=args.num_workers,
+        num_workers=0,
     )
 
     cnn = ResNet18(num_classes=num_classes).to(device)
