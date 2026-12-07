@@ -187,6 +187,42 @@ def _summarize_list(
     return outputs
 
 
+def _resolve_finetuned_path(finetuned_path: Optional[str]) -> Optional[str]:
+    """Nếu đường dẫn mặc định chưa có, tự động tìm merged_model hoặc best_model LoRA hiện có."""
+    if not finetuned_path or os.path.exists(finetuned_path):
+        return finetuned_path
+
+    candidates: List[str] = []
+    res_dir = Path("outputs/results")
+    if res_dir.exists():
+        for mv_path in sorted(res_dir.glob("*_merge_verification.json")):
+            try:
+                with open(mv_path, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+                merged_dir = data.get("merged_output_dir")
+                if merged_dir and os.path.exists(merged_dir):
+                    candidates.append(str(merged_dir))
+            except (OSError, ValueError):
+                continue
+
+    ckpt_dir = Path("outputs/checkpoints")
+    if ckpt_dir.exists():
+        candidates.extend(str(p) for p in sorted(ckpt_dir.glob("*/merged_model")) if p.exists())
+        r8_best = ckpt_dir / "p8_lora_r8_all" / "best_model"
+        if r8_best.exists():
+            candidates.append(str(r8_best))
+        candidates.extend(str(p) for p in sorted(ckpt_dir.glob("p8_lora_*/best_model")) if p.exists())
+
+    if candidates:
+        resolved = candidates[0]
+        print(
+            f"[Inference] Không thấy '{finetuned_path}', tự động chuyển sang checkpoint: {resolved}"
+        )
+        return resolved
+
+    return finetuned_path
+
+
 def main() -> None:
     args = parse_args()
     device = get_device()
@@ -216,11 +252,12 @@ def main() -> None:
         torch.cuda.empty_cache()
 
     # 2. Model đã fine-tune (nếu có)
+    resolved_ft_path = _resolve_finetuned_path(args.finetuned_path)
     ft_outs: Optional[List[Tuple[str, float]]] = None
-    if args.finetuned_path and os.path.exists(args.finetuned_path):
+    if resolved_ft_path and os.path.exists(resolved_ft_path):
         ft_model, ft_tok = load_model_for_inference(
             base_model_name=args.base_model,
-            model_or_adapter_path=args.finetuned_path,
+            model_or_adapter_path=resolved_ft_path,
             precision=args.precision,
             device=device,
         )
@@ -240,7 +277,7 @@ def main() -> None:
         if device.type == "cuda":
             torch.cuda.empty_cache()
     else:
-        print(f"[Cảnh báo] Không tìm thấy checkpoint fine-tuned tại: {args.finetuned_path}")
+        print(f"[Cảnh báo] Không tìm thấy checkpoint fine-tuned tại: {resolved_ft_path}")
 
     md_lines = ["# So sánh Inference Tóm tắt Tin tức Tiếng Việt (Base vs Fine-tuned)\n"]
     for idx, art in enumerate(articles):

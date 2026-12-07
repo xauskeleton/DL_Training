@@ -1,9 +1,12 @@
 import argparse
+import importlib.metadata
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
+import time
 from typing import Any, Dict, List, Optional, Tuple
 
 import torch
@@ -78,6 +81,18 @@ def parse_args():
         default=True,
         help="Tự động ghép cặp chạy song song 2 GPU (tối ưu Kaggle 2×T4)",
     )
+    parser.add_argument(
+        "--skip_existing",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="Tự động bỏ qua cấu hình đã có đủ summary JSON và checkpoint best_model",
+    )
+    parser.add_argument(
+        "--heartbeat_sec",
+        type=float,
+        default=30.0,
+        help="Chu kỳ (giây) in dòng tiến độ mới nhất từ log khi chạy song song 2 GPU",
+    )
     return parser.parse_args()
 
 
@@ -96,6 +111,108 @@ def _build_main_cmd(config_path: str, args) -> List[str]:
     return cmd
 
 
+def _parse_version_tuple(version_str: str) -> Tuple[int, int, int]:
+    base = version_str.split("+")[0]
+    parts: List[int] = []
+    for seg in base.split(".")[:3]:
+        m = re.match(r"^(\d+)", seg.strip())
+        parts.append(int(m.group(1)) if m else 0)
+    while len(parts) < 3:
+        parts.append(0)
+    return (parts[0], parts[1], parts[2])
+
+
+def _ensure_kaggle_torchao_compat() -> None:
+    """Tự động gỡ `torchao<=0.16.0` trên Kaggle để tránh lỗi ImportError từ `peft`."""
+    is_kaggle = bool(os.environ.get("KAGGLE_KERNEL_RUN_TYPE")) or os.path.exists("/kaggle/working")
+    if not is_kaggle:
+        return
+    try:
+        ver = importlib.metadata.version("torchao")
+    except importlib.metadata.PackageNotFoundError:
+        return
+    if _parse_version_tuple(ver) <= (0, 16, 0):
+        print(
+            f"[Env Fix] Phát hiện torchao=={ver} (<= 0.16.0) xung đột với peft trên Kaggle -> đang gỡ torchao...",
+            flush=True,
+        )
+        subprocess.run([sys.executable, "-m", "pip", "uninstall", "-y", "torchao"], check=False)
+
+
+def _is_experiment_completed(
+    config_path: str,
+    res_dir: Path,
+    ckpt_root: Path = Path("outputs/checkpoints"),
+) -> bool:
+    """Kiểm tra thí nghiệm đã có summary hợp lệ (và `best_model` nếu không phải zero_shot)."""
+    stem = Path(config_path).stem
+    sum_path = res_dir / f"{stem}_summary.json"
+    if not sum_path.exists():
+        return False
+    try:
+        with open(sum_path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return False
+    if not isinstance(data, dict) or "test_metrics" not in data:
+        return False
+    if data.get("mode") == "zero_shot" or stem == "p8_zero_shot":
+        return True
+    proj_name = str(data.get("project_name", stem))
+    return (ckpt_root / proj_name / "best_model").exists()
+
+
+def _single_gpu_env(gpu_index: int = 0, force: bool = False) -> Dict[str, str]:
+    env = os.environ.copy()
+    if force or (torch.cuda.device_count() >= 2 and "CUDA_VISIBLE_DEVICES" not in env):
+        env["CUDA_VISIBLE_DEVICES"] = str(gpu_index)
+    return env
+
+
+def _read_last_log_line(log_path: Path, max_len: int = 120) -> str:
+    if not log_path.exists():
+        return "đang khởi tạo..."
+    try:
+        with open(log_path, "rb") as f:
+            f.seek(0, os.SEEK_END)
+            size = f.tell()
+            f.seek(max(0, size - 4096))
+            chunk = f.read().decode("utf-8", errors="replace")
+    except OSError:
+        return "đang chạy..."
+    lines = [ln.strip() for ln in chunk.replace("\r", "\n").splitlines() if ln.strip()]
+    if not lines:
+        return "đang khởi tạo..."
+    last = lines[-1]
+    return last if len(last) <= max_len else "..." + last[-(max_len - 3) :]
+
+
+def _extract_test_result_line(log_path: Path) -> Optional[str]:
+    if not log_path.exists():
+        return None
+    try:
+        with open(log_path, "r", encoding="utf-8", errors="replace") as f:
+            matches = [ln.strip() for ln in f if ln.strip().startswith("[TEST RESULT")]
+        return matches[-1] if matches else None
+    except OSError:
+        return None
+
+
+def _terminate_procs(
+    procs_list: List[Tuple[int, str, subprocess.Popen, Any, Path]],
+) -> None:
+    for _, _, proc, log_f, _ in procs_list:
+        if proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait()
+        if log_f is not None and not log_f.closed:
+            log_f.close()
+
+
 def _precache_assets(model_name: str = "Qwen/Qwen2.5-0.5B-Instruct") -> None:
     """Tải sẵn VietNews và Qwen2.5 trước khi tách tiến trình song song 2 GPU."""
     load_vietnews_subsets(train_size=100, val_size=50, test_size=50)
@@ -104,19 +221,25 @@ def _precache_assets(model_name: str = "Qwen/Qwen2.5-0.5B-Instruct") -> None:
     del mdl
 
 
-def _run_commands(cmds: List[Tuple[str, List[str]]], parallel_2gpu: bool) -> None:
+def _run_commands(
+    cmds: List[Tuple[str, List[str]]],
+    parallel_2gpu: bool,
+    heartbeat_sec: float = 30.0,
+) -> None:
     num_gpus = torch.cuda.device_count()
     use_parallel = bool(parallel_2gpu and num_gpus >= 2 and len(cmds) >= 2)
 
     if not use_parallel:
         for label, cmd in tqdm(cmds, desc="P8 Experiments", dynamic_ncols=True):
             tqdm.write(f"\n>>> Đang chạy: {label}")
-            subprocess.run(cmd, check=True)
+            sys.stdout.flush()
+            subprocess.run(cmd, env=_single_gpu_env(0, force=False), check=True)
         return
 
     log_dir = Path("outputs/console_logs")
     log_dir.mkdir(parents=True, exist_ok=True)
     pbar = tqdm(total=len(cmds), desc="P8 Experiments (2-GPU)", dynamic_ncols=True)
+    poll_interval = min(2.0, max(0.05, float(heartbeat_sec) / 2.0))
 
     try:
         for idx in range(0, len(cmds), 2):
@@ -124,32 +247,69 @@ def _run_commands(cmds: List[Tuple[str, List[str]]], parallel_2gpu: bool) -> Non
             if len(pair) == 1:
                 label, cmd = pair[0]
                 tqdm.write(f"\n>>> [GPU 0] Đang chạy: {label}")
-                env = os.environ.copy()
-                env["CUDA_VISIBLE_DEVICES"] = "0"
-                subprocess.run(cmd, env=env, check=True)
+                sys.stdout.flush()
+                subprocess.run(cmd, env=_single_gpu_env(0, force=False), check=True)
                 pbar.update(1)
                 continue
 
-            procs = []
-            for gpu_slot, (label, cmd) in enumerate(pair):
-                env = os.environ.copy()
-                env["CUDA_VISIBLE_DEVICES"] = str(gpu_slot)
-                slug = Path(cmd[cmd.index("--config") + 1]).stem
-                log_path = log_dir / f"{slug}.log"
-                log_f = open(log_path, "w", encoding="utf-8")
-                proc = subprocess.Popen(cmd, env=env, stdout=log_f, stderr=subprocess.STDOUT)
-                procs.append((label, proc, log_f, log_path))
-                tqdm.write(f"  [GPU {gpu_slot}] Khởi chạy: {label} -> {log_path}")
+            procs: List[Tuple[int, str, subprocess.Popen, Any, Path]] = []
+            try:
+                for gpu_slot, (label, cmd) in enumerate(pair):
+                    env = _single_gpu_env(gpu_slot, force=True)
+                    slug = Path(cmd[cmd.index("--config") + 1]).stem
+                    log_path = log_dir / f"{slug}.log"
+                    log_f = open(log_path, "w", encoding="utf-8")
+                    proc = subprocess.Popen(cmd, env=env, stdout=log_f, stderr=subprocess.STDOUT)
+                    procs.append((gpu_slot, label, proc, log_f, log_path))
+                    tqdm.write(f"  [GPU {gpu_slot}] Khởi chạy: {label} -> {log_path}")
+                sys.stdout.flush()
 
-            for label, proc, log_f, log_path in procs:
-                ret = proc.wait()
-                log_f.close()
-                if ret != 0:
-                    with open(log_path, "r", encoding="utf-8", errors="replace") as f:
-                        tail = "".join(f.readlines()[-35:])
-                    raise RuntimeError(f"Thí nghiệm '{label}' thất bại (exit={ret}):\n{tail}")
-                tqdm.write(f"  [Xong] {label}")
-                pbar.update(1)
+                finished: set = set()
+                t_pair = time.perf_counter()
+                last_hb = t_pair
+
+                while len(finished) < len(procs):
+                    for pos, (gpu_slot, label, proc, log_f, log_path) in enumerate(procs):
+                        if pos in finished:
+                            continue
+                        ret = proc.poll()
+                        if ret is not None:
+                            if not log_f.closed:
+                                log_f.close()
+                            if ret != 0:
+                                _terminate_procs(procs)
+                                with open(log_path, "r", encoding="utf-8", errors="replace") as f:
+                                    tail = "".join(f.readlines()[-40:])
+                                raise RuntimeError(
+                                    f"Thí nghiệm '{label}' thất bại (exit={ret}):\n{tail}"
+                                )
+                            finished.add(pos)
+                            elapsed_min = (time.perf_counter() - t_pair) / 60.0
+                            tqdm.write(f"  [Xong sau {elapsed_min:.1f}m] [GPU {gpu_slot}] {label}")
+                            test_line = _extract_test_result_line(log_path)
+                            if test_line:
+                                tqdm.write(f"    {test_line}")
+                            sys.stdout.flush()
+                            pbar.update(1)
+
+                    if len(finished) == len(procs):
+                        break
+
+                    now = time.perf_counter()
+                    if (now - last_hb) >= heartbeat_sec:
+                        elapsed_min = (now - t_pair) / 60.0
+                        for pos, (gpu_slot, label, _, _, log_path) in enumerate(procs):
+                            if pos not in finished:
+                                tqdm.write(
+                                    f"  [Tiến độ {elapsed_min:.1f}m | GPU {gpu_slot} | {label}] "
+                                    f"{_read_last_log_line(log_path)}"
+                                )
+                        sys.stdout.flush()
+                        last_hb = now
+
+                    time.sleep(poll_interval)
+            finally:
+                _terminate_procs(procs)
     finally:
         pbar.close()
 
@@ -235,6 +395,7 @@ def build_comparison_report(
 
 
 def main() -> None:
+    _ensure_kaggle_torchao_compat()
     args = parse_args()
     res_dir = Path("outputs/results")
     fig_dir = Path("outputs/figures")
@@ -274,17 +435,27 @@ def main() -> None:
     if args.suite == "optional_1_5b":
         specs.extend(OPTIONAL_1_5B_SPEC)
 
+    if specs and args.skip_existing:
+        pending_specs: List[Tuple[str, str]] = []
+        for lbl, cfg_p in specs:
+            if _is_experiment_completed(cfg_p, res_dir):
+                print(f"[Skip] {lbl} đã hoàn tất trước đó ({cfg_p})", flush=True)
+            else:
+                pending_specs.append((lbl, cfg_p))
+        specs = pending_specs
+
     if specs:
         if torch.cuda.device_count() >= 2 and args.parallel_2gpu and len(specs) >= 2:
             _precache_assets("Qwen/Qwen2.5-0.5B-Instruct")
         cmds = [(lbl, _build_main_cmd(cfg_p, args)) for lbl, cfg_p in specs]
-        _run_commands(cmds, parallel_2gpu=args.parallel_2gpu)
+        _run_commands(cmds, parallel_2gpu=args.parallel_2gpu, heartbeat_sec=args.heartbeat_sec)
 
     if args.suite in ("all", "merge"):
         merge_cfg = args.merge_config or _select_best_lora_config(res_dir)
         print(f"\n>>> Đang chạy kiểm chứng Merge LoRA cho: {merge_cfg}")
         subprocess.run(
             [sys.executable, "-u", "main.py", "--config", merge_cfg, "--verify_merge"],
+            env=_single_gpu_env(0, force=False),
             check=True,
         )
 
