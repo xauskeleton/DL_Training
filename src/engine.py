@@ -1,6 +1,7 @@
 import inspect
 import os
 from pathlib import Path
+import shutil
 import sys
 import time
 from typing import Any, Dict, List, Optional, Tuple
@@ -49,7 +50,7 @@ def build_training_arguments(
         "eval_steps": eval_steps,
         "save_steps": save_steps,
         "logging_steps": int(train_cfg.get("logging_steps", 20)),
-        "save_total_limit": 2,
+        "save_total_limit": 1 if str(model_cfg.get("mode", "")).lower() == "full_ft" else 2,
         "load_best_model_at_end": True,
         "metric_for_best_model": "eval_loss",
         "greater_is_better": False,
@@ -138,6 +139,10 @@ def train_summarization_model(
     best_save_dir = os.path.join(ckpt_dir, "best_model")
     trainer.save_model(best_save_dir)
     tokenizer.save_pretrained(best_save_dir)
+
+    for ckpt_sub in Path(ckpt_dir).glob("checkpoint-*"):
+        if ckpt_sub.is_dir():
+            shutil.rmtree(ckpt_sub, ignore_errors=True)
 
     return {
         "best_model_dir": best_save_dir,

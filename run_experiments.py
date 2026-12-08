@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -58,6 +59,7 @@ def parse_args():
             "lora_qv",
             "lora_all",
             "full_ft",
+            "lora_all_full_ft",
             "merge",
             "compare",
             "optional_1_5b",
@@ -85,7 +87,7 @@ def parse_args():
         "--skip_existing",
         action=argparse.BooleanOptionalAction,
         default=True,
-        help="Tự động bỏ qua cấu hình đã có đủ summary JSON và checkpoint best_model",
+        help="Tự động bỏ qua cấu hình đã có summary JSON hợp lệ",
     )
     parser.add_argument(
         "--heartbeat_sec",
@@ -139,12 +141,77 @@ def _ensure_kaggle_torchao_compat() -> None:
         subprocess.run([sys.executable, "-m", "pip", "uninstall", "-y", "torchao"], check=False)
 
 
-def _is_experiment_completed(
-    config_path: str,
-    res_dir: Path,
-    ckpt_root: Path = Path("outputs/checkpoints"),
-) -> bool:
-    """Kiểm tra thí nghiệm đã có summary hợp lệ (và `best_model` nếu không phải zero_shot)."""
+def _copy_if_missing(src: Path, dst: Path) -> bool:
+    if dst.exists():
+        return False
+    try:
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(src, dst)
+        return True
+    except OSError:
+        return False
+
+
+def _sync_previous_outputs_from_kaggle_input(
+    out_root: Path = Path("outputs"),
+    input_root: Path = Path("/kaggle/input"),
+) -> int:
+    """Đồng bộ tự động kết quả/hình ảnh/checkpoint đã chạy từ `/kaggle/input` sang `outputs/`."""
+    if not input_root.exists():
+        return 0
+
+    copied = 0
+    result_suffixes = (
+        "_summary.json",
+        "_manual_20.json",
+        "_manual_20.md",
+        "_merge_verification.json",
+    )
+    result_exact = ("vietnews_eda.json", "vietnamese_rouge_verification.json")
+    skip_dirs = {".git", "__pycache__", "runs"}
+
+    for root, dirs, files in os.walk(input_root):
+        dirs[:] = [
+            d for d in dirs if d not in skip_dirs and not d.startswith("checkpoint-")
+        ]
+        root_path = Path(root)
+        in_saved_ckpt = (
+            root_path.name in ("best_model", "merged_model")
+            and root_path.parent.name.startswith("p8_")
+        )
+
+        for fname in files:
+            src_path = root_path / fname
+            if fname.endswith(result_suffixes) or fname in result_exact:
+                dst_path = out_root / "results" / fname
+            elif fname.endswith(".png") and (
+                fname == "vietnews_token_lengths.png" or fname.startswith("p8_")
+            ):
+                dst_path = out_root / "figures" / fname
+            elif in_saved_ckpt:
+                dst_path = (
+                    out_root
+                    / "checkpoints"
+                    / root_path.parent.name
+                    / root_path.name
+                    / fname
+                )
+            else:
+                continue
+
+            if _copy_if_missing(src_path, dst_path):
+                copied += 1
+
+    if copied > 0:
+        print(
+            f"[Resume Sync] Đã đồng bộ {copied} file kết quả/checkpoint cũ từ {input_root} -> {out_root}/",
+            flush=True,
+        )
+    return copied
+
+
+def _is_experiment_completed(config_path: str, res_dir: Path) -> bool:
+    """Kiểm tra thí nghiệm đã có summary JSON hợp lệ kèm `test_metrics.rougeL`."""
     stem = Path(config_path).stem
     sum_path = res_dir / f"{stem}_summary.json"
     if not sum_path.exists():
@@ -154,12 +221,10 @@ def _is_experiment_completed(
             data = json.load(f)
     except (OSError, ValueError):
         return False
-    if not isinstance(data, dict) or "test_metrics" not in data:
+    if not isinstance(data, dict):
         return False
-    if data.get("mode") == "zero_shot" or stem == "p8_zero_shot":
-        return True
-    proj_name = str(data.get("project_name", stem))
-    return (ckpt_root / proj_name / "best_model").exists()
+    tm = data.get("test_metrics")
+    return isinstance(tm, dict) and "rougeL" in tm
 
 
 def _single_gpu_env(gpu_index: int = 0, force: bool = False) -> Dict[str, str]:
@@ -314,20 +379,39 @@ def _run_commands(
         pbar.close()
 
 
-def _select_best_lora_config(res_dir: Path) -> str:
-    best_cfg = "configs/p8_lora_r8_all.yaml"
+def _select_best_lora_config(
+    res_dir: Path,
+    ckpt_root: Path = Path("outputs/checkpoints"),
+) -> str:
+    best_cfg: Optional[str] = None
     best_rl = -1.0
     for _, cfg_path in LORA_QV_SPECS + LORA_ALL_SPECS:
         stem = Path(cfg_path).stem
         sum_path = res_dir / f"{stem}_summary.json"
-        if sum_path.exists():
+        if not sum_path.exists():
+            continue
+        try:
             with open(sum_path, "r", encoding="utf-8") as f:
                 data = json.load(f)
-            rl = float(data.get("test_metrics", {}).get("rougeL", 0.0))
-            if rl > best_rl:
-                best_rl = rl
-                best_cfg = cfg_path
-    return best_cfg
+        except (OSError, ValueError):
+            continue
+        proj_name = str(data.get("project_name", stem))
+        if not (ckpt_root / proj_name / "best_model").exists():
+            continue
+        rl = float(data.get("test_metrics", {}).get("rougeL", -1.0))
+        if rl > best_rl:
+            best_rl = rl
+            best_cfg = cfg_path
+
+    if best_cfg is not None:
+        return best_cfg
+
+    for _, cfg_path in LORA_QV_SPECS + LORA_ALL_SPECS:
+        stem = Path(cfg_path).stem
+        if (ckpt_root / stem / "best_model").exists():
+            return cfg_path
+
+    return "configs/p8_lora_r8_all.yaml"
 
 
 def build_comparison_report(
@@ -399,27 +483,37 @@ def main() -> None:
     args = parse_args()
     res_dir = Path("outputs/results")
     fig_dir = Path("outputs/figures")
+    _sync_previous_outputs_from_kaggle_input()
 
     if args.suite in ("all", "eda"):
-        ver = verify_vietnamese_rouge_tokenizer()
-        save_json(ver, str(res_dir / "vietnamese_rouge_verification.json"))
-        tok = load_tokenizer("Qwen/Qwen2.5-0.5B-Instruct")
-        tr, va, te = load_vietnews_subsets(
-            train_size=args.max_train_samples or 3000,
-            val_size=args.max_eval_samples or 300,
-            test_size=args.max_test_samples or 500,
-            subset_seed=42,
+        eda_done = (
+            args.skip_existing
+            and (res_dir / "vietnews_eda.json").exists()
+            and (fig_dir / "vietnews_token_lengths.png").exists()
+            and (res_dir / "vietnamese_rouge_verification.json").exists()
         )
-        eda = analyze_vietnews_eda(
-            tr,
-            va,
-            te,
-            tokenizer=tok,
-            max_article_tokens=640,
-            max_seq_length=1024,
-            output_json_path=str(res_dir / "vietnews_eda.json"),
-        )
-        plot_vietnews_token_lengths(eda, str(fig_dir / "vietnews_token_lengths.png"))
+        if eda_done:
+            print("[Skip] EDA & kiểm chứng ROUGE đã hoàn tất trước đó", flush=True)
+        else:
+            ver = verify_vietnamese_rouge_tokenizer()
+            save_json(ver, str(res_dir / "vietnamese_rouge_verification.json"))
+            tok = load_tokenizer("Qwen/Qwen2.5-0.5B-Instruct")
+            tr, va, te = load_vietnews_subsets(
+                train_size=args.max_train_samples or 3000,
+                val_size=args.max_eval_samples or 300,
+                test_size=args.max_test_samples or 500,
+                subset_seed=42,
+            )
+            eda = analyze_vietnews_eda(
+                tr,
+                va,
+                te,
+                tokenizer=tok,
+                max_article_tokens=640,
+                max_seq_length=1024,
+                output_json_path=str(res_dir / "vietnews_eda.json"),
+            )
+            plot_vietnews_token_lengths(eda, str(fig_dir / "vietnews_token_lengths.png"))
         if args.suite == "eda":
             return
 
@@ -428,9 +522,9 @@ def main() -> None:
         specs.extend(BASELINE_SPEC)
     if args.suite in ("all", "lora_qv"):
         specs.extend(LORA_QV_SPECS)
-    if args.suite in ("all", "lora_all"):
+    if args.suite in ("all", "lora_all", "lora_all_full_ft"):
         specs.extend(LORA_ALL_SPECS)
-    if args.suite in ("all", "full_ft"):
+    if args.suite in ("all", "full_ft", "lora_all_full_ft"):
         specs.extend(FULL_FT_SPEC)
     if args.suite == "optional_1_5b":
         specs.extend(OPTIONAL_1_5B_SPEC)
