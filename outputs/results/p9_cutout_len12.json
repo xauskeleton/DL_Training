@@ -1,0 +1,136 @@
+{
+  "project_name": "p9_cutout_len12",
+  "config": {
+    "project_name": "p9_cutout_len12",
+    "data": {
+      "data_dir": "./data/raw",
+      "samples_per_class": 1000,
+      "subset_seed": 42,
+      "val_ratio": 0.1,
+      "batch_size": 128,
+      "num_classes": 10,
+      "use_augmentation": true,
+      "cutout_length": 12,
+      "cutout_holes": 1,
+      "num_workers": 0
+    },
+    "model": {
+      "name": "resnet18",
+      "use_bn": true,
+      "use_residual": true
+    },
+    "train": {
+      "seeds": [
+        42,
+        43,
+        44
+      ],
+      "epochs": 200,
+      "patience": 15,
+      "use_amp": false,
+      "optimizer": {
+        "name": "sgd",
+        "lr": 0.1,
+        "momentum": 0.9,
+        "weight_decay": 0.0005,
+        "nesterov": true
+      },
+      "scheduler": {
+        "name": "multistep",
+        "milestones": [
+          60,
+          120,
+          160
+        ],
+        "gamma": 0.2
+      }
+    }
+  },
+  "device": "cuda",
+  "num_parameters": 11173962,
+  "seeds": [
+    42,
+    43,
+    44
+  ],
+  "val_acc_mean": 86.5,
+  "val_acc_std": 0.5887840577551869,
+  "val_acc_str": "86.50 ± 0.59",
+  "val_loss_mean": null,
+  "epoch_time_mean_sec": 7.01,
+  "epoch_time_std_sec": 0.01,
+  "peak_vram_mean_mb": 1720.0,
+  "peak_vram_std_mb": 1370.9,
+  "stopped_epochs": [
+    102,
+    89,
+    89
+  ],
+  "best_epochs": [
+    87,
+    74,
+    74
+  ],
+  "best_seed": 42,
+  "best_checkpoint": null,
+  "per_seed": [
+    {
+      "seed": 42,
+      "best_val_acc": 87.1,
+      "best_val_loss": null,
+      "best_epoch": 87,
+      "stopped_epoch": 102,
+      "diverged": false,
+      "avg_epoch_time_sec": 7.01,
+      "peak_vram_mb": 1720.0,
+      "test_acc": 85.53,
+      "test_err": 14.47,
+      "test_loss": 0.569
+    },
+    {
+      "seed": 43,
+      "best_val_acc": 85.7,
+      "best_val_loss": null,
+      "best_epoch": 74,
+      "stopped_epoch": 89,
+      "diverged": false,
+      "avg_epoch_time_sec": 7.01,
+      "peak_vram_mb": 1720.0,
+      "test_acc": 83.93,
+      "test_err": 16.07,
+      "test_loss": 0.6093
+    },
+    {
+      "seed": 44,
+      "best_val_acc": 86.7,
+      "best_val_loss": null,
+      "best_epoch": 74,
+      "stopped_epoch": 89,
+      "diverged": false,
+      "avg_epoch_time_sec": 7.01,
+      "peak_vram_mb": 1720.0,
+      "test_acc": 83.93,
+      "test_err": 16.07,
+      "test_loss": 0.6123
+    }
+  ],
+  "test_acc_mean": 84.46333333333334,
+  "test_acc_std": 0.754247233265648,
+  "test_acc_str": "84.46 ± 0.75",
+  "test_err_mean": 15.536666666666667,
+  "test_err_std": 0.7542472332656506,
+  "test_err_str": "15.54 ± 0.75",
+  "per_class_test_acc": {
+    "airplane": "87.37 ± 1.20",
+    "automobile": "93.30 ± 0.96",
+    "bird": "79.13 ± 1.87",
+    "cat": "70.23 ± 3.58",
+    "deer": "83.07 ± 1.23",
+    "dog": "77.73 ± 0.94",
+    "frog": "89.03 ± 0.74",
+    "horse": "86.47 ± 0.85",
+    "ship": "89.23 ± 1.72",
+    "truck": "89.07 ± 3.29"
+  },
+  "restored_from_colab_log": true
+}

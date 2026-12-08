@@ -413,5 +413,5 @@ Người học tự cập nhật cột Trạng thái (Chưa bắt đầu / Đang
 | P6 — Pruning: L1, Taylor, Fisher | Chưa bắt đầu | Thư viện Torch-Pruning; paper Taylor pruning (Molchanov và cộng sự, 2019) | |
 | P7 — Quantization: FP32, FP16, INT8 | Chưa bắt đầu | `torch.ao.quantization` | |
 | P8 — Qwen2.5 + LoRA tóm tắt tin tức | Chưa bắt đầu | Paper LoRA (Hu và cộng sự, 2021); `transformers`, `peft`; bộ VietNews | |
-| P9 — Tái hiện paper Cutout | Chưa bắt đầu | Paper Cutout (DeVries & Taylor, 2017); repo `uoguelph-mlrg/Cutout` | |
+| P9 — Tái hiện paper Cutout | Đạt | Paper Cutout (DeVries & Taylor, 2017); repo `uoguelph-mlrg/Cutout` | Author L=16: 84.04±0.48% (err 15.96±0.48%), Self L=16: 84.27±0.75% (err 15.73±0.75%), Best ablation L=12: 84.46±0.75% |
 | P10 — Tự research: tiêu chí, hội nghị và tạp chí, tổng quan distillation và continual learning, cách viết paper | Chưa bắt đầu | Hướng dẫn reviewer của NeurIPS/ICLR/CVPR; CORE; Google Scholar Metrics | |

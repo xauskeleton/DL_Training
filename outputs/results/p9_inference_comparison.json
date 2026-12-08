@@ -1,0 +1,844 @@
+{
+  "checkpoint_no_cutout": "outputs/checkpoints/p9_cutout_len0/best_model.pt",
+  "checkpoint_cutout": "outputs/checkpoints/p9_cutout_len16/best_model.pt",
+  "num_images": 20,
+  "top1_disagreements": 12,
+  "latency_ms": {
+    "no_cutout_mean": 5.311,
+    "no_cutout_std": 3.602,
+    "cutout_mean": 4.257,
+    "cutout_std": 0.481
+  },
+  "overall": {
+    "count": 20,
+    "labeled": 20,
+    "no_cutout_top1_acc": 30.0,
+    "cutout_top1_acc": 30.0,
+    "no_cutout_top3_acc": 50.0,
+    "cutout_top3_acc": 60.0,
+    "no_cutout_mean_true_prob": 31.18,
+    "cutout_mean_true_prob": 32.6
+  },
+  "clean_subset": {
+    "count": 10,
+    "labeled": 10,
+    "no_cutout_top1_acc": 40.0,
+    "cutout_top1_acc": 40.0,
+    "no_cutout_top3_acc": 70.0,
+    "cutout_top3_acc": 80.0,
+    "no_cutout_mean_true_prob": 42.55,
+    "cutout_mean_true_prob": 39.12
+  },
+  "occluded_subset": {
+    "count": 10,
+    "labeled": 10,
+    "no_cutout_top1_acc": 20.0,
+    "cutout_top1_acc": 20.0,
+    "no_cutout_top3_acc": 30.0,
+    "cutout_top3_acc": 40.0,
+    "no_cutout_mean_true_prob": 19.81,
+    "cutout_mean_true_prob": 26.08
+  },
+  "per_image": [
+    {
+      "filename": "01_airplane_clean.png",
+      "condition": "clean",
+      "true_label": "airplane",
+      "no_cutout_top1": "airplane",
+      "no_cutout_conf": 93.18,
+      "no_cutout_top3": [
+        [
+          "airplane",
+          93.18
+        ],
+        [
+          "horse",
+          4.47
+        ],
+        [
+          "truck",
+          1.19
+        ]
+      ],
+      "no_cutout_true_prob": 93.18,
+      "cutout_top1": "airplane",
+      "cutout_conf": 83.81,
+      "cutout_top3": [
+        [
+          "airplane",
+          83.81
+        ],
+        [
+          "ship",
+          13.57
+        ],
+        [
+          "automobile",
+          1.82
+        ]
+      ],
+      "cutout_true_prob": 83.81,
+      "disagree_top1": false
+    },
+    {
+      "filename": "02_automobile_clean.png",
+      "condition": "clean",
+      "true_label": "automobile",
+      "no_cutout_top1": "truck",
+      "no_cutout_conf": 58.3,
+      "no_cutout_top3": [
+        [
+          "truck",
+          58.3
+        ],
+        [
+          "automobile",
+          30.6
+        ],
+        [
+          "airplane",
+          6.8
+        ]
+      ],
+      "no_cutout_true_prob": 30.6,
+      "cutout_top1": "automobile",
+      "cutout_conf": 99.82,
+      "cutout_top3": [
+        [
+          "automobile",
+          99.82
+        ],
+        [
+          "truck",
+          0.1
+        ],
+        [
+          "ship",
+          0.05
+        ]
+      ],
+      "cutout_true_prob": 99.82,
+      "disagree_top1": true
+    },
+    {
+      "filename": "03_bird_clean.png",
+      "condition": "clean",
+      "true_label": "bird",
+      "no_cutout_top1": "bird",
+      "no_cutout_conf": 84.5,
+      "no_cutout_top3": [
+        [
+          "bird",
+          84.5
+        ],
+        [
+          "airplane",
+          8.55
+        ],
+        [
+          "ship",
+          2.37
+        ]
+      ],
+      "no_cutout_true_prob": 84.5,
+      "cutout_top1": "bird",
+      "cutout_conf": 92.55,
+      "cutout_top3": [
+        [
+          "bird",
+          92.55
+        ],
+        [
+          "airplane",
+          5.25
+        ],
+        [
+          "cat",
+          0.57
+        ]
+      ],
+      "cutout_true_prob": 92.55,
+      "disagree_top1": false
+    },
+    {
+      "filename": "04_cat_clean.png",
+      "condition": "clean",
+      "true_label": "cat",
+      "no_cutout_top1": "ship",
+      "no_cutout_conf": 86.08,
+      "no_cutout_top3": [
+        [
+          "ship",
+          86.08
+        ],
+        [
+          "bird",
+          10.38
+        ],
+        [
+          "cat",
+          2.85
+        ]
+      ],
+      "no_cutout_true_prob": 2.85,
+      "cutout_top1": "bird",
+      "cutout_conf": 86.5,
+      "cutout_top3": [
+        [
+          "bird",
+          86.5
+        ],
+        [
+          "airplane",
+          10.27
+        ],
+        [
+          "ship",
+          2.24
+        ]
+      ],
+      "cutout_true_prob": 0.27,
+      "disagree_top1": true
+    },
+    {
+      "filename": "05_deer_clean.png",
+      "condition": "clean",
+      "true_label": "deer",
+      "no_cutout_top1": "ship",
+      "no_cutout_conf": 96.64,
+      "no_cutout_top3": [
+        [
+          "ship",
+          96.64
+        ],
+        [
+          "airplane",
+          2.0
+        ],
+        [
+          "bird",
+          0.6
+        ]
+      ],
+      "no_cutout_true_prob": 0.05,
+      "cutout_top1": "bird",
+      "cutout_conf": 84.96,
+      "cutout_top3": [
+        [
+          "bird",
+          84.96
+        ],
+        [
+          "airplane",
+          11.88
+        ],
+        [
+          "deer",
+          1.31
+        ]
+      ],
+      "cutout_true_prob": 1.31,
+      "disagree_top1": true
+    },
+    {
+      "filename": "06_dog_clean.png",
+      "condition": "clean",
+      "true_label": "dog",
+      "no_cutout_top1": "ship",
+      "no_cutout_conf": 32.98,
+      "no_cutout_top3": [
+        [
+          "ship",
+          32.98
+        ],
+        [
+          "dog",
+          14.07
+        ],
+        [
+          "bird",
+          12.61
+        ]
+      ],
+      "no_cutout_true_prob": 14.07,
+      "cutout_top1": "cat",
+      "cutout_conf": 36.94,
+      "cutout_top3": [
+        [
+          "cat",
+          36.94
+        ],
+        [
+          "frog",
+          24.81
+        ],
+        [
+          "bird",
+          14.71
+        ]
+      ],
+      "cutout_true_prob": 5.63,
+      "disagree_top1": true
+    },
+    {
+      "filename": "07_frog_clean.png",
+      "condition": "clean",
+      "true_label": "frog",
+      "no_cutout_top1": "airplane",
+      "no_cutout_conf": 98.84,
+      "no_cutout_top3": [
+        [
+          "airplane",
+          98.84
+        ],
+        [
+          "bird",
+          0.42
+        ],
+        [
+          "horse",
+          0.37
+        ]
+      ],
+      "no_cutout_true_prob": 0.05,
+      "cutout_top1": "airplane",
+      "cutout_conf": 66.27,
+      "cutout_top3": [
+        [
+          "airplane",
+          66.27
+        ],
+        [
+          "bird",
+          32.41
+        ],
+        [
+          "frog",
+          0.47
+        ]
+      ],
+      "cutout_true_prob": 0.47,
+      "disagree_top1": false
+    },
+    {
+      "filename": "08_horse_clean.png",
+      "condition": "clean",
+      "true_label": "horse",
+      "no_cutout_top1": "bird",
+      "no_cutout_conf": 33.75,
+      "no_cutout_top3": [
+        [
+          "bird",
+          33.75
+        ],
+        [
+          "airplane",
+          29.54
+        ],
+        [
+          "ship",
+          23.17
+        ]
+      ],
+      "no_cutout_true_prob": 6.57,
+      "cutout_top1": "bird",
+      "cutout_conf": 85.31,
+      "cutout_top3": [
+        [
+          "bird",
+          85.31
+        ],
+        [
+          "horse",
+          5.9
+        ],
+        [
+          "airplane",
+          4.83
+        ]
+      ],
+      "cutout_true_prob": 5.9,
+      "disagree_top1": false
+    },
+    {
+      "filename": "09_ship_clean.png",
+      "condition": "clean",
+      "true_label": "ship",
+      "no_cutout_top1": "ship",
+      "no_cutout_conf": 100.0,
+      "no_cutout_top3": [
+        [
+          "ship",
+          100.0
+        ],
+        [
+          "airplane",
+          0.0
+        ],
+        [
+          "automobile",
+          0.0
+        ]
+      ],
+      "no_cutout_true_prob": 100.0,
+      "cutout_top1": "ship",
+      "cutout_conf": 100.0,
+      "cutout_top3": [
+        [
+          "ship",
+          100.0
+        ],
+        [
+          "automobile",
+          0.0
+        ],
+        [
+          "airplane",
+          0.0
+        ]
+      ],
+      "cutout_true_prob": 100.0,
+      "disagree_top1": false
+    },
+    {
+      "filename": "10_truck_clean.png",
+      "condition": "clean",
+      "true_label": "truck",
+      "no_cutout_top1": "truck",
+      "no_cutout_conf": 93.63,
+      "no_cutout_top3": [
+        [
+          "truck",
+          93.63
+        ],
+        [
+          "airplane",
+          5.12
+        ],
+        [
+          "ship",
+          0.78
+        ]
+      ],
+      "no_cutout_true_prob": 93.63,
+      "cutout_top1": "automobile",
+      "cutout_conf": 92.01,
+      "cutout_top3": [
+        [
+          "automobile",
+          92.01
+        ],
+        [
+          "airplane",
+          5.95
+        ],
+        [
+          "truck",
+          1.42
+        ]
+      ],
+      "cutout_true_prob": 1.42,
+      "disagree_top1": true
+    },
+    {
+      "filename": "11_airplane_occluded.png",
+      "condition": "occluded",
+      "true_label": "airplane",
+      "no_cutout_top1": "truck",
+      "no_cutout_conf": 90.23,
+      "no_cutout_top3": [
+        [
+          "truck",
+          90.23
+        ],
+        [
+          "airplane",
+          8.78
+        ],
+        [
+          "ship",
+          0.74
+        ]
+      ],
+      "no_cutout_true_prob": 8.78,
+      "cutout_top1": "ship",
+      "cutout_conf": 54.38,
+      "cutout_top3": [
+        [
+          "ship",
+          54.38
+        ],
+        [
+          "airplane",
+          32.84
+        ],
+        [
+          "automobile",
+          9.03
+        ]
+      ],
+      "cutout_true_prob": 32.84,
+      "disagree_top1": true
+    },
+    {
+      "filename": "12_automobile_occluded.png",
+      "condition": "occluded",
+      "true_label": "automobile",
+      "no_cutout_top1": "ship",
+      "no_cutout_conf": 92.16,
+      "no_cutout_top3": [
+        [
+          "ship",
+          92.16
+        ],
+        [
+          "truck",
+          4.92
+        ],
+        [
+          "airplane",
+          2.41
+        ]
+      ],
+      "no_cutout_true_prob": 0.14,
+      "cutout_top1": "automobile",
+      "cutout_conf": 87.52,
+      "cutout_top3": [
+        [
+          "automobile",
+          87.52
+        ],
+        [
+          "ship",
+          10.93
+        ],
+        [
+          "truck",
+          0.94
+        ]
+      ],
+      "cutout_true_prob": 87.52,
+      "disagree_top1": true
+    },
+    {
+      "filename": "13_bird_occluded.png",
+      "condition": "occluded",
+      "true_label": "bird",
+      "no_cutout_top1": "truck",
+      "no_cutout_conf": 71.7,
+      "no_cutout_top3": [
+        [
+          "truck",
+          71.7
+        ],
+        [
+          "ship",
+          26.04
+        ],
+        [
+          "airplane",
+          1.05
+        ]
+      ],
+      "no_cutout_true_prob": 0.06,
+      "cutout_top1": "ship",
+      "cutout_conf": 57.68,
+      "cutout_top3": [
+        [
+          "ship",
+          57.68
+        ],
+        [
+          "automobile",
+          32.39
+        ],
+        [
+          "frog",
+          5.49
+        ]
+      ],
+      "cutout_true_prob": 1.01,
+      "disagree_top1": true
+    },
+    {
+      "filename": "14_cat_occluded.png",
+      "condition": "occluded",
+      "true_label": "cat",
+      "no_cutout_top1": "truck",
+      "no_cutout_conf": 57.5,
+      "no_cutout_top3": [
+        [
+          "truck",
+          57.5
+        ],
+        [
+          "ship",
+          19.75
+        ],
+        [
+          "airplane",
+          15.87
+        ]
+      ],
+      "no_cutout_true_prob": 0.37,
+      "cutout_top1": "airplane",
+      "cutout_conf": 45.74,
+      "cutout_top3": [
+        [
+          "airplane",
+          45.74
+        ],
+        [
+          "bird",
+          45.63
+        ],
+        [
+          "ship",
+          3.15
+        ]
+      ],
+      "cutout_true_prob": 0.18,
+      "disagree_top1": true
+    },
+    {
+      "filename": "15_deer_occluded.png",
+      "condition": "occluded",
+      "true_label": "deer",
+      "no_cutout_top1": "truck",
+      "no_cutout_conf": 82.8,
+      "no_cutout_top3": [
+        [
+          "truck",
+          82.8
+        ],
+        [
+          "ship",
+          16.84
+        ],
+        [
+          "automobile",
+          0.22
+        ]
+      ],
+      "no_cutout_true_prob": 0.01,
+      "cutout_top1": "ship",
+      "cutout_conf": 70.16,
+      "cutout_top3": [
+        [
+          "ship",
+          70.16
+        ],
+        [
+          "truck",
+          12.56
+        ],
+        [
+          "automobile",
+          6.03
+        ]
+      ],
+      "cutout_true_prob": 0.14,
+      "disagree_top1": true
+    },
+    {
+      "filename": "16_dog_occluded.png",
+      "condition": "occluded",
+      "true_label": "dog",
+      "no_cutout_top1": "truck",
+      "no_cutout_conf": 73.57,
+      "no_cutout_top3": [
+        [
+          "truck",
+          73.57
+        ],
+        [
+          "ship",
+          26.27
+        ],
+        [
+          "airplane",
+          0.07
+        ]
+      ],
+      "no_cutout_true_prob": 0.0,
+      "cutout_top1": "ship",
+      "cutout_conf": 47.37,
+      "cutout_top3": [
+        [
+          "ship",
+          47.37
+        ],
+        [
+          "airplane",
+          21.86
+        ],
+        [
+          "truck",
+          16.13
+        ]
+      ],
+      "cutout_true_prob": 0.06,
+      "disagree_top1": true
+    },
+    {
+      "filename": "17_frog_occluded.png",
+      "condition": "occluded",
+      "true_label": "frog",
+      "no_cutout_top1": "ship",
+      "no_cutout_conf": 78.58,
+      "no_cutout_top3": [
+        [
+          "ship",
+          78.58
+        ],
+        [
+          "truck",
+          11.9
+        ],
+        [
+          "automobile",
+          3.63
+        ]
+      ],
+      "no_cutout_true_prob": 0.08,
+      "cutout_top1": "ship",
+      "cutout_conf": 87.25,
+      "cutout_top3": [
+        [
+          "ship",
+          87.25
+        ],
+        [
+          "automobile",
+          9.94
+        ],
+        [
+          "airplane",
+          0.89
+        ]
+      ],
+      "cutout_true_prob": 0.84,
+      "disagree_top1": false
+    },
+    {
+      "filename": "18_horse_occluded.png",
+      "condition": "occluded",
+      "true_label": "horse",
+      "no_cutout_top1": "ship",
+      "no_cutout_conf": 97.36,
+      "no_cutout_top3": [
+        [
+          "ship",
+          97.36
+        ],
+        [
+          "truck",
+          2.11
+        ],
+        [
+          "automobile",
+          0.18
+        ]
+      ],
+      "no_cutout_true_prob": 0.03,
+      "cutout_top1": "ship",
+      "cutout_conf": 25.89,
+      "cutout_top3": [
+        [
+          "ship",
+          25.89
+        ],
+        [
+          "automobile",
+          25.4
+        ],
+        [
+          "frog",
+          24.43
+        ]
+      ],
+      "cutout_true_prob": 0.51,
+      "disagree_top1": false
+    },
+    {
+      "filename": "19_ship_occluded.png",
+      "condition": "occluded",
+      "true_label": "ship",
+      "no_cutout_top1": "ship",
+      "no_cutout_conf": 99.58,
+      "no_cutout_top3": [
+        [
+          "ship",
+          99.58
+        ],
+        [
+          "airplane",
+          0.36
+        ],
+        [
+          "truck",
+          0.03
+        ]
+      ],
+      "no_cutout_true_prob": 99.58,
+      "cutout_top1": "ship",
+      "cutout_conf": 99.94,
+      "cutout_top3": [
+        [
+          "ship",
+          99.94
+        ],
+        [
+          "automobile",
+          0.03
+        ],
+        [
+          "airplane",
+          0.01
+        ]
+      ],
+      "cutout_true_prob": 99.94,
+      "disagree_top1": false
+    },
+    {
+      "filename": "20_truck_occluded.png",
+      "condition": "occluded",
+      "true_label": "truck",
+      "no_cutout_top1": "truck",
+      "no_cutout_conf": 89.06,
+      "no_cutout_top3": [
+        [
+          "truck",
+          89.06
+        ],
+        [
+          "ship",
+          8.68
+        ],
+        [
+          "airplane",
+          2.04
+        ]
+      ],
+      "no_cutout_true_prob": 89.06,
+      "cutout_top1": "automobile",
+      "cutout_conf": 40.98,
+      "cutout_top3": [
+        [
+          "automobile",
+          40.98
+        ],
+        [
+          "truck",
+          37.74
+        ],
+        [
+          "airplane",
+          17.58
+        ]
+      ],
+      "cutout_true_prob": 37.74,
+      "disagree_top1": true
+    }
+  ]
+}

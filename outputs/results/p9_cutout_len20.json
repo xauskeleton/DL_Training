@@ -1,0 +1,186 @@
+{
+  "project_name": "p9_cutout_len20",
+  "config": {
+    "project_name": "p9_cutout_len20",
+    "data": {
+      "data_dir": "./data/raw",
+      "samples_per_class": 1000,
+      "subset_seed": 42,
+      "val_ratio": 0.1,
+      "batch_size": 128,
+      "num_classes": 10,
+      "use_augmentation": true,
+      "cutout_length": 20,
+      "cutout_holes": 1,
+      "num_workers": 0
+    },
+    "model": {
+      "name": "resnet18",
+      "use_bn": true,
+      "use_residual": true,
+      "in_features": 3072,
+      "hidden_1": 256,
+      "hidden_2": 128,
+      "init_mode": "default"
+    },
+    "train": {
+      "seeds": [
+        42,
+        43,
+        44
+      ],
+      "epochs": 200,
+      "patience": 15,
+      "use_amp": false,
+      "optimizer": {
+        "name": "sgd",
+        "lr": 0.1,
+        "momentum": 0.9,
+        "weight_decay": 0.0005,
+        "nesterov": true
+      },
+      "scheduler": {
+        "name": "multistep",
+        "milestones": [
+          60,
+          120,
+          160
+        ],
+        "gamma": 0.2,
+        "warmup_epochs": 5,
+        "min_lr": 1e-05
+      }
+    },
+    "output": {
+      "checkpoint_dir": "./outputs/checkpoints",
+      "log_dir": "./outputs/logs",
+      "figure_dir": "./outputs/figures",
+      "result_dir": "./outputs/results"
+    }
+  },
+  "device": "cuda",
+  "num_parameters": 11173962,
+  "seeds": [
+    42,
+    43,
+    44
+  ],
+  "val_acc_mean": 84.46666666666665,
+  "val_acc_std": 0.36817870057290536,
+  "val_acc_str": "84.47 ± 0.37",
+  "val_loss_mean": 0.5245050879319509,
+  "epoch_time_mean_sec": 7.534722611117655,
+  "epoch_time_std_sec": 0.02013954148544435,
+  "peak_vram_mean_mb": 1720.03857421875,
+  "peak_vram_std_mb": 1370.872198931987,
+  "stopped_epochs": [
+    101,
+    80,
+    79
+  ],
+  "best_epochs": [
+    86,
+    65,
+    64
+  ],
+  "best_seed": 44,
+  "best_checkpoint": "./outputs/checkpoints/p9_cutout_len20/best_model.pt",
+  "per_seed": [
+    {
+      "seed": 42,
+      "best_val_acc": 84.0,
+      "best_val_loss": 0.5487722296714783,
+      "best_epoch": 86,
+      "stopped_epoch": 101,
+      "diverged": false,
+      "avg_epoch_time_sec": 7.552077772465324,
+      "peak_vram_mb": 3658.74462890625,
+      "checkpoint_path": "./outputs/checkpoints/p9_cutout_len20/best_model_seed_42.pt",
+      "test_acc": 81.49,
+      "test_err": 18.510000000000005,
+      "test_loss": 0.6312018186092377,
+      "per_class_acc": {
+        "airplane": 79.7,
+        "automobile": 95.0,
+        "bird": 75.8,
+        "cat": 51.1,
+        "deer": 77.10000000000001,
+        "dog": 86.8,
+        "frog": 89.0,
+        "horse": 82.69999999999999,
+        "ship": 88.7,
+        "truck": 89.0
+      }
+    },
+    {
+      "seed": 43,
+      "best_val_acc": 84.5,
+      "best_val_loss": 0.5212095475196838,
+      "best_epoch": 65,
+      "stopped_epoch": 80,
+      "diverged": false,
+      "avg_epoch_time_sec": 7.545602649874956,
+      "peak_vram_mb": 750.74755859375,
+      "checkpoint_path": "./outputs/checkpoints/p9_cutout_len20/best_model_seed_43.pt",
+      "test_acc": 82.37,
+      "test_err": 17.629999999999995,
+      "test_loss": 0.557806521654129,
+      "per_class_acc": {
+        "airplane": 87.0,
+        "automobile": 92.60000000000001,
+        "bird": 78.8,
+        "cat": 59.0,
+        "deer": 77.2,
+        "dog": 82.19999999999999,
+        "frog": 85.39999999999999,
+        "horse": 82.89999999999999,
+        "ship": 87.6,
+        "truck": 91.0
+      }
+    },
+    {
+      "seed": 44,
+      "best_val_acc": 84.89999999999999,
+      "best_val_loss": 0.5035334866046905,
+      "best_epoch": 64,
+      "stopped_epoch": 79,
+      "diverged": false,
+      "avg_epoch_time_sec": 7.506487411012683,
+      "peak_vram_mb": 750.62353515625,
+      "checkpoint_path": "./outputs/checkpoints/p9_cutout_len20/best_model_seed_44.pt",
+      "test_acc": 82.92,
+      "test_err": 17.08,
+      "test_loss": 0.5217410901308059,
+      "per_class_acc": {
+        "airplane": 84.2,
+        "automobile": 94.89999999999999,
+        "bird": 73.2,
+        "cat": 71.89999999999999,
+        "deer": 79.3,
+        "dog": 72.8,
+        "frog": 87.3,
+        "horse": 82.6,
+        "ship": 91.7,
+        "truck": 91.3
+      }
+    }
+  ],
+  "test_acc_mean": 82.26,
+  "test_acc_std": 0.5889538748210003,
+  "test_acc_str": "82.26 ± 0.59",
+  "test_err_mean": 17.74,
+  "test_err_std": 0.5889538748210003,
+  "test_err_str": "17.74 ± 0.59",
+  "per_class_test_acc": {
+    "airplane": "83.63 ± 3.01",
+    "automobile": "94.17 ± 1.11",
+    "bird": "75.93 ± 2.29",
+    "cat": "60.67 ± 8.57",
+    "deer": "77.87 ± 1.01",
+    "dog": "80.60 ± 5.83",
+    "frog": "87.23 ± 1.47",
+    "horse": "82.73 ± 0.12",
+    "ship": "89.33 ± 1.73",
+    "truck": "90.43 ± 1.02"
+  }
+}
