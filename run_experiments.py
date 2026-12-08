@@ -542,7 +542,10 @@ def _is_main_completed(
         return False
     if "test_acc_mean" not in data or "test_err_mean" not in data:
         return False
-    return (ckpt_root / proj_name / "best_model.pt").exists()
+    # Chỉ bắt buộc checkpoint .pt cho 2 model dùng trong inference.py (len0 và len16)
+    if proj_name in ("p9_cutout_len0", "p9_cutout_len16"):
+        return (ckpt_root / proj_name / "best_model.pt").exists()
+    return True
 
 
 def run_self_coded_suite(
